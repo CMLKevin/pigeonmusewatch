@@ -128,11 +128,13 @@ Optional CLI flags:
 
 ```sh
 pigeonmusewatch --log-dir ~/pigeonmusewatch/logs --stale-after 15s
+pigeonmusewatch --lang zh
 pigeonmusewatch --version
 ```
 
 - `--log-dir`: directory containing `commands.jsonl` and `payloads/` (defaults to `config.json`, or `<install-dir>/logs`).
 - `--stale-after`: silence duration before a running command shows a `STALE` warning badge (default `15s`).
+- `--lang`: UI language (`en`, `zh`, or `zh-CN`, case-insensitive). Resolution order: `--lang` > `PMW_LANG` > `lang` in `config.json` > system locale (`LC_ALL`/`LC_MESSAGES`/`LANG`; any `zh*` selects Simplified Chinese) > English fallback. Invalid values fall back cleanly through the chain.
 
 ### Cooperative Agent Tagging (`AGENT_CTX`)
 
@@ -180,6 +182,7 @@ export AGENT_CTX="agent=worker-1;session=run-7;label=build and test"; cd ~/proje
 ```json
 {
   "log_dir": "~/pigeonmusewatch/logs",
+  "lang": "",
   "capture_stdin": true,
   "capture_output": true,
   "max_stdin_bytes": 2097152,
@@ -188,7 +191,7 @@ export AGENT_CTX="agent=worker-1;session=run-7;label=build and test"; cd ~/proje
 }
 ```
 
-Environment overrides: `PIGEONMUSEWATCH_HOME`, `PIGEONMUSEWATCH_CONFIG`, and `PIGEONMUSEWATCH_LOG_DIR`.
+Environment overrides: `PIGEONMUSEWATCH_HOME`, `PIGEONMUSEWATCH_CONFIG`, `PIGEONMUSEWATCH_LOG_DIR`, and `PMW_LANG` (`en`, `zh`, or `zh-CN`).
 
 ## Uninstall & Rollback
 

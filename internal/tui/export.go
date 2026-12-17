@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,7 +15,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/CMLKevin/pigeonmusewatch/internal/events"
+	"github.com/CMLKevin/pigeonmusewatch/internal/tui/locale"
 )
+
+// ErrNoClipboardTool is returned when no supported clipboard utility is in PATH.
+var ErrNoClipboardTool = errors.New("no clipboard tool found (tried pbcopy, wl-copy, xclip, xsel)")
 
 // LiveFileTailer incrementally reads a single capture file (stdout/stderr)
 // without re-reading earlier bytes on every TUI tick.
@@ -110,8 +115,14 @@ func InspectLiveOutputActivity(logDir string, rec *events.CommandRecord) OutputA
 }
 
 // ReadPayloadFormatted reads a payload file and formats it safely for terminal display
-// (rendering UTF-8 text verbatim, or a readable hex preview if binary).
+// using the default English locale.
 func ReadPayloadFormatted(path string, maxBytes int64) (string, int64, bool) {
+	return ReadPayloadFormattedLocalized(path, maxBytes, locale.Default())
+}
+
+// ReadPayloadFormattedLocalized reads a payload file and formats it safely for terminal display
+// (rendering UTF-8 text verbatim, or a localized hex preview header if binary).
+func ReadPayloadFormattedLocalized(path string, maxBytes int64, loc *locale.Bundle) (string, int64, bool) {
 	if path == "" {
 		return "", 0, false
 	}
@@ -132,22 +143,30 @@ func ReadPayloadFormatted(path string, maxBytes int64) (string, int64, bool) {
 	data := make([]byte, limit)
 	n, _ := io.ReadFull(f, data)
 	data = data[:n]
-	return FormatPayloadBytes(data), info.Size(), true
+	return FormatPayloadBytesLocalized(data, loc), info.Size(), true
 }
 
-// FormatPayloadBytes renders arbitrary bytes cleanly for terminal display.
+// FormatPayloadBytes renders arbitrary bytes cleanly for terminal display in English.
 func FormatPayloadBytes(data []byte) string {
+	return FormatPayloadBytesLocalized(data, locale.Default())
+}
+
+// FormatPayloadBytesLocalized renders arbitrary bytes cleanly for terminal display.
+func FormatPayloadBytesLocalized(data []byte, loc *locale.Bundle) string {
 	if len(data) == 0 {
 		return ""
+	}
+	if loc == nil {
+		loc = locale.Default()
 	}
 	if isLikelyBinary(data) {
 		preview := data
 		note := ""
 		if len(preview) > 4096 {
 			preview = preview[:4096]
-			note = fmt.Sprintf("\n... (%d more binary bytes omitted from hex preview)", len(data)-4096)
+			note = loc.Tf(locale.KeyBinaryPayloadOmitted, len(data)-4096)
 		}
-		return fmt.Sprintf("[binary payload, %d bytes]\n%s%s", len(data), hex.Dump(preview), note)
+		return fmt.Sprintf("%s\n%s%s", loc.Tf(locale.KeyBinaryPayloadHeader, len(data)), hex.Dump(preview), note)
 	}
 	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }
@@ -180,12 +199,21 @@ func CopyToClipboard(text string) error {
 		cmd.Stdin = strings.NewReader(text)
 		return cmd.Run()
 	}
-	return fmt.Errorf("no clipboard tool found (tried pbcopy, wl-copy, xclip, xsel)")
+	return ErrNoClipboardTool
 }
 
 // ExportView writes the given records to both a Markdown report and a JSONL file
-// inside <logDir>/exports/ and returns the created file paths.
+// inside <logDir>/exports/ using the default English locale.
 func ExportView(logDir, scopeName string, records []*events.CommandRecord) (mdPath, jsonlPath string, err error) {
+	return ExportViewLocalized(logDir, scopeName, records, locale.Default())
+}
+
+// ExportViewLocalized writes the given records to both a Markdown report (localized headers)
+// and an unchanged JSONL file inside <logDir>/exports/ and returns the created file paths.
+func ExportViewLocalized(logDir, scopeName string, records []*events.CommandRecord, loc *locale.Bundle) (mdPath, jsonlPath string, err error) {
+	if loc == nil {
+		loc = locale.Default()
+	}
 	exportDir := filepath.Join(logDir, "exports")
 	if err := os.MkdirAll(exportDir, 0o700); err != nil {
 		return "", "", err
@@ -200,9 +228,9 @@ func ExportView(logDir, scopeName string, records []*events.CommandRecord) (mdPa
 	jsonlPath = filepath.Join(exportDir, base+".jsonl")
 
 	var md strings.Builder
-	md.WriteString(fmt.Sprintf("# pigeonmusewatch Export: %s\n\n", scopeName))
-	md.WriteString(fmt.Sprintf("- Generated: %s\n", time.Now().Format(time.RFC3339)))
-	md.WriteString(fmt.Sprintf("- Commands: %d\n\n", len(records)))
+	md.WriteString(loc.Tf(locale.KeyExportTitle, scopeName))
+	md.WriteString(loc.Tf(locale.KeyExportGenerated, time.Now().Format(time.RFC3339)))
+	md.WriteString(loc.Tf(locale.KeyExportCommands, len(records)))
 
 	var jl strings.Builder
 	for _, r := range records {
@@ -212,31 +240,31 @@ func ExportView(logDir, scopeName string, records []*events.CommandRecord) (mdPa
 		}
 		md.WriteString(fmt.Sprintf("## [%s] %s\n\n", r.Status(), title))
 		md.WriteString(fmt.Sprintf("- **ID**: `%s`\n", r.ID))
-		md.WriteString(fmt.Sprintf("- **Agent / Session**: `%s`", r.AgentDisplayName()))
+		md.WriteString(fmt.Sprintf("- **%s**: `%s`", loc.T(locale.KeyExportAgentSession), r.AgentDisplayName()))
 		if r.Class != "" {
-			md.WriteString(fmt.Sprintf(" | **Class**: `%s`", r.Class))
+			md.WriteString(fmt.Sprintf(" | **%s**: `%s`", loc.T(locale.KeyExportClass), r.Class))
 		}
 		md.WriteString("\n")
 		if !r.StartTime.IsZero() {
-			md.WriteString(fmt.Sprintf("- **Started**: %s", r.StartTime.Format(time.RFC3339Nano)))
+			md.WriteString(fmt.Sprintf("- **%s**: %s", loc.T(locale.KeyExportStarted), r.StartTime.Format(time.RFC3339Nano)))
 		}
 		if r.HasEnd {
-			md.WriteString(fmt.Sprintf(" | **Exit**: `%d` | **Duration**: `%dms`", r.ExitCode, r.DurationMS))
+			md.WriteString(fmt.Sprintf(" | **%s**: `%d` | **%s**: `%dms`", loc.T(locale.KeyExportExit), r.ExitCode, loc.T(locale.KeyExportDuration), r.DurationMS))
 		}
 		md.WriteString("\n\n```sh\n")
 		md.WriteString(r.Command)
 		md.WriteString("\n```\n\n")
 
-		if out, _, ok := ReadPayloadFormatted(r.LiveStdoutPath(logDir), 64*1024); ok && out != "" {
-			md.WriteString("**Stdout:**\n\n```text\n")
+		if out, _, ok := ReadPayloadFormattedLocalized(r.LiveStdoutPath(logDir), 64*1024, loc); ok && out != "" {
+			md.WriteString(fmt.Sprintf("**%s:**\n\n```text\n", loc.T(locale.KeyExportStdout)))
 			md.WriteString(out)
 			if !strings.HasSuffix(out, "\n") {
 				md.WriteString("\n")
 			}
 			md.WriteString("```\n\n")
 		}
-		if errOut, _, ok := ReadPayloadFormatted(r.LiveStderrPath(logDir), 64*1024); ok && errOut != "" {
-			md.WriteString("**Stderr:**\n\n```text\n")
+		if errOut, _, ok := ReadPayloadFormattedLocalized(r.LiveStderrPath(logDir), 64*1024, loc); ok && errOut != "" {
+			md.WriteString(fmt.Sprintf("**%s:**\n\n```text\n", loc.T(locale.KeyExportStderr)))
 			md.WriteString(errOut)
 			if !strings.HasSuffix(errOut, "\n") {
 				md.WriteString("\n")

@@ -20,9 +20,9 @@ func TestLoadFromConfigFileAndEnvOverride(t *testing.T) {
 		t.Fatalf("Default().LogDir = %q, want %q", def.LogDir, wantLogs)
 	}
 
-	// Config file with tilde expansion and explicit false override.
+	// Config file with tilde expansion, lang preference, and explicit false override.
 	cfgPath := filepath.Join(tmpHome, "custom-config.json")
-	cfgJSON := `{"log_dir":"~/custom-logs","capture_output":false,"max_stdin_bytes":4096}`
+	cfgJSON := `{"log_dir":"~/custom-logs","lang":" zh-CN ","capture_output":false,"max_stdin_bytes":4096}`
 	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +31,9 @@ func TestLoadFromConfigFileAndEnvOverride(t *testing.T) {
 	loaded := Load()
 	if loaded.LogDir != filepath.Join(tmpHome, "custom-logs") {
 		t.Errorf("LogDir = %q, want expanded custom-logs", loaded.LogDir)
+	}
+	if loaded.Lang != "zh-CN" {
+		t.Errorf("Lang = %q, want %q", loaded.Lang, "zh-CN")
 	}
 	if !loaded.CaptureStdin {
 		t.Errorf("expected CaptureStdin default true when omitted")

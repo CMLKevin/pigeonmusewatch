@@ -124,6 +124,7 @@ cp config.example.json config.json
 | 字段 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `log_dir` | `<安装目录>/logs` | 存放 `commands.jsonl`、`payloads/`、`exports/` 的目录（支持 `~`） |
+| `lang` | `""`（自动检测） | TUI 界面语言：`en`、`zh` 或 `zh-CN`（大小写不敏感；留空则按系统区域设置自动检测） |
 | `capture_stdin` | `true` | 是否将非空 stdin 保存到 `payloads/<id>.stdin` |
 | `capture_output` | `true` | 是否将非空 stdout/stderr 保存到 `payloads/<id>.{stdout,stderr}` |
 | `max_stdin_bytes` | `2097152`（2 MB） | 单条命令 stdin 本地捕获上限（实际透传永不截断） |
@@ -135,13 +136,14 @@ cp config.example.json config.json
 - `PIGEONMUSEWATCH_HOME`：覆盖默认基础目录
 - `PIGEONMUSEWATCH_CONFIG`：指定配置文件路径
 - `PIGEONMUSEWATCH_LOG_DIR`：直接覆盖日志目录
+- `PMW_LANG`：指定 TUI 界面语言（`en`、`zh`、`zh-CN`）；完整优先级为 `--lang` > `PMW_LANG` > `config.json` 的 `lang` > `LC_ALL`/`LC_MESSAGES`/`LANG`（任意 `zh*` 选择简体中文）> 英文回退
 
 ## 7. 常见排错
 
 ### 提示 `pigeonmusewatch: command not found`
 确认 `~/.local/bin` 已加入 `PATH`，或直接运行 `~/pigeonmusewatch/bin/pigeonmusewatch`。
 
-### TUI 一直停在 "Waiting for SSH commands..."
+### TUI 一直停在“等待 SSH 命令...” / "Waiting for SSH commands..."
 1. 确认 Agent 连接确实使用了已包装的那把密钥（运行 `./scripts/install.sh --list-keys` 检查该行是否包含 `[options: command="...pigeonmusewatch-wrap"]`）。
 2. 确认 TUI 监听的目录与包装器写入的日志目录一致（检查 `config.json` 或传入 `--log-dir`）。
 3. 确认包装器具备可执行权限（`ls -l ~/pigeonmusewatch/bin/pigeonmusewatch-wrap`）。

@@ -13,8 +13,8 @@ config.json
 
 # Built binaries
 bin/
-pigeonmusewatch
-pigeonmusewatch-wrap
+/pigeonmusewatch
+/pigeonmusewatch-wrap
 
 # Test / coverage artifacts
 *.test

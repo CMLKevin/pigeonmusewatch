@@ -50,9 +50,11 @@ func DefaultConfigPath() string {
 	return filepath.Join(DefaultBaseDir(), "config.json")
 }
 
-// Config controls how the command wrapper logs events and captures streams.
+// Config controls how the command wrapper logs events and captures streams,
+// as well as optional TUI preferences such as UI language.
 type Config struct {
 	LogDir         string `json:"log_dir"`
+	Lang           string `json:"lang,omitempty"`
 	CaptureStdin   bool   `json:"capture_stdin"`
 	CaptureOutput  bool   `json:"capture_output"`
 	MaxStdinBytes  int64  `json:"max_stdin_bytes"`
@@ -93,6 +95,7 @@ func Load() Config {
 		cfg.LogDir = envLogDir
 	}
 
+	cfg.Lang = strings.TrimSpace(cfg.Lang)
 	cfg.LogDir = expandHome(cfg.LogDir)
 	if cfg.LogDir == "" {
 		cfg.LogDir = DefaultLogDir()

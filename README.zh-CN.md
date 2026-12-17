@@ -128,11 +128,13 @@ pigeonmusewatch
 
 ```sh
 pigeonmusewatch --log-dir ~/pigeonmusewatch/logs --stale-after 15s
+pigeonmusewatch --lang zh
 pigeonmusewatch --version
 ```
 
 - `--log-dir`：存放 `commands.jsonl` 和 `payloads/` 的目录（默认读取 `config.json`，否则为 `<安装目录>/logs`）。
-- `--stale-after`：运行中命令连续无输出达到此时长后显示 `STALE` 告警徽章（默认 `15s`）。
+- `--stale-after`：运行中命令连续无输出达到此时长后显示静默告警徽章（默认 `15s`）。
+- `--lang`：界面语言（支持 `en`、`zh`、`zh-CN`，大小写不敏感）。优先级顺序：`--lang` > `PMW_LANG` 环境变量 > `config.json` 中的 `lang` 字段 > 系统区域设置（`LC_ALL`/`LC_MESSAGES`/`LANG`，任意 `zh*` 均自动选择简体中文）> 英文回退。非法值会自动顺延回退，不会报错崩溃。
 
 ### 协作式命令打标（`AGENT_CTX`）
 
@@ -180,6 +182,7 @@ export AGENT_CTX="agent=worker-1;session=run-7;label=build and test"; cd ~/proje
 ```json
 {
   "log_dir": "~/pigeonmusewatch/logs",
+  "lang": "",
   "capture_stdin": true,
   "capture_output": true,
   "max_stdin_bytes": 2097152,
@@ -188,7 +191,7 @@ export AGENT_CTX="agent=worker-1;session=run-7;label=build and test"; cd ~/proje
 }
 ```
 
-环境变量覆盖：`PIGEONMUSEWATCH_HOME`、`PIGEONMUSEWATCH_CONFIG`、`PIGEONMUSEWATCH_LOG_DIR`。
+环境变量覆盖：`PIGEONMUSEWATCH_HOME`、`PIGEONMUSEWATCH_CONFIG`、`PIGEONMUSEWATCH_LOG_DIR`、`PMW_LANG`（支持 `en`、`zh`、`zh-CN`）。
 
 ## 卸载与回滚
 

@@ -1,13 +1,14 @@
 package tui
 
 import (
-	"fmt"
+	"errors"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/CMLKevin/pigeonmusewatch/internal/classifier"
 	"github.com/CMLKevin/pigeonmusewatch/internal/events"
+	"github.com/CMLKevin/pigeonmusewatch/internal/tui/locale"
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
@@ -70,6 +71,7 @@ type Options struct {
 	LogPath        string
 	StaleThreshold time.Duration
 	Version        string
+	Lang           locale.Lang
 }
 
 // Model is the Bubble Tea state machine for pigeonmusewatch.
@@ -78,10 +80,11 @@ type Model struct {
 	logPath        string
 	version        string
 	staleThreshold time.Duration
+	loc            *locale.Bundle
 
-	store      *events.Store
-	tailer     *events.Tailer
-	logExists  bool
+	store       *events.Store
+	tailer      *events.Tailer
+	logExists   bool
 	searchCache *OutputSearchCache
 
 	// Layout & sizing
@@ -109,10 +112,10 @@ type Model struct {
 	absoluteTime   bool
 
 	// Selection & expansion state
-	overviewIdx  int
-	feedIdx      int
-	feedScroll   int
-	expandedIDs  map[string]bool
+	overviewIdx int
+	feedIdx     int
+	feedScroll  int
+	expandedIDs map[string]bool
 
 	// Filter/search bar
 	filterInput  textinput.Model
@@ -150,11 +153,12 @@ func NewModel(opts Options) *Model {
 	if opts.StaleThreshold <= 0 {
 		opts.StaleThreshold = 15 * time.Second
 	}
+	loc := locale.New(opts.Lang)
 	store := events.NewStore(classifier.ClassifyDefault)
 	tailer := events.NewTailer(opts.LogPath, store)
 
 	ti := textinput.New()
-	ti.Placeholder = "agent:coder session:main class:git status:fail /regex/ or text..."
+	ti.Placeholder = loc.T(locale.KeyFilterPlaceholder)
 	ti.CharLimit = 256
 	ti.Width = 60
 
@@ -163,6 +167,7 @@ func NewModel(opts Options) *Model {
 		logPath:        opts.LogPath,
 		version:        opts.Version,
 		staleThreshold: opts.StaleThreshold,
+		loc:            loc,
 		store:          store,
 		tailer:         tailer,
 		searchCache:    NewOutputSearchCache(),
@@ -239,9 +244,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.refreshDetailContent(changed && m.follow)
 				}
 			}
-		} else {
-			// While paused, check quietly whether new events exist without mutating UI list?
-			// Actually we skip Poll while paused so the feed freezes completely until resume!
 		}
 		return m, tickCmd()
 
@@ -311,7 +313,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filterActive = true
 		m.filterInput.Focus()
 		if key == "f" && m.filterInput.Value() == "" {
-			m.filterInput.Placeholder = "status:fail | status:running | class:git | agent:coder | /regex/"
+			m.filterInput.Placeholder = m.loc.T(locale.KeyFilterPlaceholderQuick)
 		}
 		return m, textinput.Blink
 	case "esc":
@@ -319,7 +321,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.filterInput.SetValue("")
 			m.query = ParseQuery("")
 			m.rebuildProjections()
-			m.setToast("Cleared filters")
+			m.setToast(m.loc.T(locale.KeyToastClearedFilters))
 			return m, nil
 		}
 		if m.pane == PaneAgent {
@@ -348,7 +350,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.switchToPane(PaneAll, "")
 		return m, nil
 	case "3", "4", "5", "6", "7", "8", "9":
-		idx := int(key[0]-'3')
+		idx := int(key[0] - '3')
 		if idx >= 0 && idx < len(m.agentCards) {
 			m.switchToPane(PaneAgent, m.agentCards[idx].Key)
 		}
@@ -363,46 +365,46 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.store.RefreshLiveness(m.now)
 			m.rebuildProjections()
 			if applied > 0 {
-				m.setToast(fmt.Sprintf("Resumed (+%d events)", applied))
+				m.setToast(m.loc.Tf(locale.KeyToastResumedEvents, applied))
 			} else {
-				m.setToast("Live updates resumed")
+				m.setToast(m.loc.T(locale.KeyToastResumed))
 			}
 		} else {
-			m.setToast("Paused live updates")
+			m.setToast(m.loc.T(locale.KeyToastPaused))
 		}
 		return m, nil
 	case "F":
 		m.follow = !m.follow
 		if m.follow {
 			m.applyFollowSelection()
-			m.setToast("Follow mode ON")
+			m.setToast(m.loc.T(locale.KeyToastFollowOn))
 		} else {
-			m.setToast("Follow mode OFF")
+			m.setToast(m.loc.T(locale.KeyToastFollowOff))
 		}
 		return m, nil
 	case "o":
 		m.newestFirst = !m.newestFirst
 		m.rebuildProjections()
 		if m.newestFirst {
-			m.setToast("Order: newest first")
+			m.setToast(m.loc.T(locale.KeyToastOrderNewest))
 		} else {
-			m.setToast("Order: oldest first")
+			m.setToast(m.loc.T(locale.KeyToastOrderOldest))
 		}
 		return m, nil
 	case "d":
 		m.compact = !m.compact
 		if m.compact {
-			m.setToast("Density: compact")
+			m.setToast(m.loc.T(locale.KeyToastDensityCompact))
 		} else {
-			m.setToast("Density: comfortable")
+			m.setToast(m.loc.T(locale.KeyToastDensityComfortable))
 		}
 		return m, nil
 	case "t":
 		m.absoluteTime = !m.absoluteTime
 		if m.absoluteTime {
-			m.setToast("Timestamps: absolute")
+			m.setToast(m.loc.T(locale.KeyToastTimeAbsolute))
 		} else {
-			m.setToast("Timestamps: relative")
+			m.setToast(m.loc.T(locale.KeyToastTimeRelative))
 		}
 		return m, nil
 
@@ -426,9 +428,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "y":
 		if rec := m.selectedRecord(); rec != nil {
 			if err := CopyToClipboard(rec.Command); err != nil {
-				m.setToast("Copy failed: " + err.Error())
+				m.setToast(m.loc.Tf(locale.KeyToastCopyFailed, m.copyErrMessage(err)))
 			} else {
-				m.setToast("Copied command to clipboard")
+				m.setToast(m.loc.T(locale.KeyToastCopiedCmd))
 			}
 		}
 		return m, nil
@@ -436,11 +438,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if rec := m.selectedRecord(); rec != nil {
 			out := m.combinedOutputText(rec)
 			if out == "" {
-				m.setToast("No captured output to copy")
+				m.setToast(m.loc.T(locale.KeyToastNoOutputToCopy))
 			} else if err := CopyToClipboard(out); err != nil {
-				m.setToast("Copy failed: " + err.Error())
+				m.setToast(m.loc.Tf(locale.KeyToastCopyFailed, m.copyErrMessage(err)))
 			} else {
-				m.setToast("Copied captured output to clipboard")
+				m.setToast(m.loc.T(locale.KeyToastCopiedOutput))
 			}
 		}
 		return m, nil
@@ -530,26 +532,26 @@ func (m *Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "p":
 		m.paused = !m.paused
 		if m.paused {
-			m.setToast("Paused live output tailing")
+			m.setToast(m.loc.T(locale.KeyToastDetailPaused))
 		} else {
-			m.setToast("Resumed live output tailing")
+			m.setToast(m.loc.T(locale.KeyToastDetailResumed))
 		}
 		return m, nil
 	case "F":
 		m.follow = !m.follow
 		if m.follow {
 			m.detailVP.GotoBottom()
-			m.setToast("Follow output ON")
+			m.setToast(m.loc.T(locale.KeyToastDetailFollowOn))
 		} else {
-			m.setToast("Follow output OFF")
+			m.setToast(m.loc.T(locale.KeyToastDetailFollowOff))
 		}
 		return m, nil
 	case "y":
 		if rec := m.store.Get(m.detailID); rec != nil {
 			if err := CopyToClipboard(rec.Command); err != nil {
-				m.setToast("Copy failed: " + err.Error())
+				m.setToast(m.loc.Tf(locale.KeyToastCopyFailed, m.copyErrMessage(err)))
 			} else {
-				m.setToast("Copied command to clipboard")
+				m.setToast(m.loc.T(locale.KeyToastCopiedCmd))
 			}
 		}
 		return m, nil
@@ -557,11 +559,11 @@ func (m *Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if rec := m.store.Get(m.detailID); rec != nil {
 			out := m.combinedOutputText(rec)
 			if out == "" {
-				m.setToast("No captured output to copy")
+				m.setToast(m.loc.T(locale.KeyToastNoOutputToCopy))
 			} else if err := CopyToClipboard(out); err != nil {
-				m.setToast("Copy failed: " + err.Error())
+				m.setToast(m.loc.Tf(locale.KeyToastCopyFailed, m.copyErrMessage(err)))
 			} else {
-				m.setToast("Copied captured output to clipboard")
+				m.setToast(m.loc.T(locale.KeyToastCopiedOutput))
 			}
 		}
 		return m, nil
@@ -587,6 +589,13 @@ func (m *Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.detailVP, cmd = m.detailVP.Update(msg)
 	return m, cmd
+}
+
+func (m *Model) copyErrMessage(err error) string {
+	if errors.Is(err, ErrNoClipboardTool) {
+		return m.loc.T(locale.KeyToastNoClipboardTool)
+	}
+	return err.Error()
 }
 
 func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
@@ -632,6 +641,9 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if m.filterActive || !m.query.Empty() {
 			headerRows++
 		}
+		if m.pane == PaneAll && len(m.visibleRecs) > 0 {
+			headerRows++ // column header row
+		}
 		if msg.Y >= headerRows {
 			relY := msg.Y - headerRows
 			if m.pane == PaneOverview {
@@ -649,7 +661,11 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				}
 			} else if len(m.visibleRecs) > 0 {
 				// Click in feed list selects item.
-				idx := m.feedScroll + relY
+				rowsPerItem := 2
+				if m.compact {
+					rowsPerItem = 1
+				}
+				idx := m.feedScroll + relY/rowsPerItem
 				if idx >= 0 && idx < len(m.visibleRecs) {
 					if m.feedIdx == idx {
 						m.openDetail(m.visibleRecs[idx].ID)
@@ -760,11 +776,11 @@ func (m *Model) jumpFailure(dir int) {
 			idx := (m.overviewIdx + dir*step + n) % n
 			if m.agentCards[idx].FailureCount > 0 {
 				m.overviewIdx = idx
-				m.setToast(fmt.Sprintf("Jumped to %s (%d failures)", m.agentCards[idx].DisplayName, m.agentCards[idx].FailureCount))
+				m.setToast(m.loc.Tf(locale.KeyToastJumpAgentFail, m.agentCards[idx].DisplayName, m.agentCards[idx].FailureCount))
 				return
 			}
 		}
-		m.setToast("No agents with failures")
+		m.setToast(m.loc.T(locale.KeyToastNoAgentFailures))
 		return
 	}
 
@@ -777,11 +793,11 @@ func (m *Model) jumpFailure(dir int) {
 		if m.visibleRecs[idx].Status() == events.StatusFailed {
 			m.feedIdx = idx
 			m.follow = false
-			m.setToast(fmt.Sprintf("Failed command #%d (exit %d)", idx+1, m.visibleRecs[idx].ExitCode))
+			m.setToast(m.loc.Tf(locale.KeyToastJumpCmdFail, idx+1, m.visibleRecs[idx].ExitCode))
 			return
 		}
 	}
-	m.setToast("No failed commands in current view")
+	m.setToast(m.loc.T(locale.KeyToastNoCmdFailures))
 }
 
 func (m *Model) cycleQuickStatusFilter() {
@@ -798,9 +814,9 @@ func (m *Model) cycleQuickStatusFilter() {
 	m.query = ParseQuery(next)
 	m.rebuildProjections()
 	if next == "" {
-		m.setToast("Status filter: all")
+		m.setToast(m.loc.T(locale.KeyToastStatusFilterAll))
 	} else {
-		m.setToast("Filter: " + next)
+		m.setToast(m.loc.Tf(locale.KeyToastFilterApplied, next))
 	}
 }
 
@@ -827,9 +843,9 @@ func (m *Model) cycleQuickClassFilter() {
 	m.query = ParseQuery(nextVal)
 	m.rebuildProjections()
 	if nextVal == "" {
-		m.setToast("Class filter: all")
+		m.setToast(m.loc.T(locale.KeyToastClassFilterAll))
 	} else {
-		m.setToast("Filter: " + nextVal)
+		m.setToast(m.loc.Tf(locale.KeyToastFilterApplied, nextVal))
 	}
 }
 
@@ -896,7 +912,7 @@ func (m *Model) pollDetailLiveOutput() bool {
 func (m *Model) refreshDetailContent(scrollBottom bool) {
 	rec := m.store.Get(m.detailID)
 	if rec == nil {
-		m.detailVP.SetContent("Command record no longer available.")
+		m.detailVP.SetContent(m.loc.T(locale.KeyDetailUnavailable))
 		return
 	}
 	content := m.renderDetailBody(rec)
@@ -908,10 +924,10 @@ func (m *Model) refreshDetailContent(scrollBottom bool) {
 
 func (m *Model) combinedOutputText(rec *events.CommandRecord) string {
 	var parts []string
-	if so, _, ok := ReadPayloadFormatted(rec.LiveStdoutPath(m.logDir), 0); ok && so != "" {
+	if so, _, ok := ReadPayloadFormattedLocalized(rec.LiveStdoutPath(m.logDir), 0, m.loc); ok && so != "" {
 		parts = append(parts, so)
 	}
-	if se, _, ok := ReadPayloadFormatted(rec.LiveStderrPath(m.logDir), 0); ok && se != "" {
+	if se, _, ok := ReadPayloadFormattedLocalized(rec.LiveStderrPath(m.logDir), 0, m.loc); ok && se != "" {
 		if len(parts) > 0 {
 			parts = append(parts, "\n--- stderr ---\n"+se)
 		} else {
@@ -930,12 +946,12 @@ func (m *Model) runExport() {
 	} else if m.pane == PaneAgent {
 		scope = m.activeAgentKey
 	}
-	mdPath, _, err := ExportView(m.logDir, scope, recs)
+	mdPath, _, err := ExportViewLocalized(m.logDir, scope, recs, m.loc)
 	if err != nil {
-		m.setToast("Export failed: " + err.Error())
+		m.setToast(m.loc.Tf(locale.KeyToastExportFailed, err.Error()))
 		return
 	}
-	m.setToast("Exported MD+JSONL: " + mdPath)
+	m.setToast(m.loc.Tf(locale.KeyToastExported, mdPath))
 }
 
 func (m *Model) setToast(msg string) {

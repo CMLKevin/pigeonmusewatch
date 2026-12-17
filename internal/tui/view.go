@@ -7,8 +7,25 @@ import (
 
 	"github.com/CMLKevin/pigeonmusewatch/internal/classifier"
 	"github.com/CMLKevin/pigeonmusewatch/internal/events"
+	"github.com/CMLKevin/pigeonmusewatch/internal/tui/locale"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mattn/go-runewidth"
 )
+
+const (
+	statusColWidth = 6
+	timeColWidth   = 9
+	agentColWidth  = 16
+)
+
+type globalColLayout struct {
+	statusW int
+	timeW   int
+	agentW  int
+	classW  int
+	durW    int
+	ioW     int
+}
 
 // View renders the complete TUI frame.
 func (m *Model) View() string {
@@ -52,9 +69,9 @@ func (m *Model) renderHeaderBar() string {
 
 	var live string
 	if m.paused {
-		live = stylePausedBadge.Render("⏸ PAUSED")
+		live = stylePausedBadge.Render(m.loc.T(locale.KeyBadgePaused))
 	} else {
-		live = styleLiveBadge.Render("● LIVE")
+		live = styleLiveBadge.Render(m.loc.T(locale.KeyBadgeLive))
 	}
 
 	var tabs []string
@@ -79,11 +96,11 @@ func (m *Model) renderHeaderBar() string {
 		tabs = append(tabs, rendered)
 	}
 
-	addTab("1:Overview", PaneOverview, "")
-	addTab("2:All", PaneAll, "")
+	addTab(m.loc.T(locale.KeyTabOverview), PaneOverview, "")
+	addTab(m.loc.T(locale.KeyTabAll), PaneAll, "")
 
 	maxAgentTabs := minInt(len(m.agentCards), 7)
-	maxTabX := m.width - lipgloss.Width(live) - 4
+	maxTabX := m.width - lipgloss.Width(live) - 2
 	for i := 0; i < maxAgentTabs; i++ {
 		c := m.agentCards[i]
 		shortName := truncateText(c.DisplayName, 18)
@@ -92,7 +109,9 @@ func (m *Model) renderHeaderBar() string {
 			dot = "● "
 		}
 		lbl := fmt.Sprintf("%d:%s%s", i+3, dot, shortName)
-		if cursorX+len(lbl)+4 > maxTabX {
+		// Account for tab horizontal padding (2 cols) and trailing separator (1 col).
+		tabW := runewidth.StringWidth(lbl) + 2
+		if cursorX+tabW > maxTabX {
 			break
 		}
 		addTab(lbl, PaneAgent, c.Key)
@@ -109,7 +128,7 @@ func (m *Model) renderHeaderBar() string {
 func (m *Model) renderStatsStrip() string {
 	spark := RenderSparkline(m.stats.SparkBuckets)
 
-	runningPart := styleMuted.Render("Running: 0")
+	runningPart := styleMuted.Render(m.loc.T(locale.KeyStatsRunningZero))
 	if m.stats.RunningCount > 0 {
 		spin := spinnerFrames[m.spinIdx]
 		lr := m.stats.LongestRunning
@@ -118,74 +137,85 @@ func (m *Model) renderStatsStrip() string {
 			el := FormatDuration(lr.Elapsed(m.now))
 			stale := m.staleDuration(lr)
 			if stale >= m.staleThreshold {
-				extra = fmt.Sprintf(" (longest %s · STALE %s)", el, FormatDuration(stale))
+				extra = m.loc.Tf(locale.KeyStatsLongestStale, el, FormatDuration(stale))
 			} else {
-				extra = fmt.Sprintf(" (longest %s %s)", el, truncateText(lr.AgentDisplayName(), 16))
+				extra = m.loc.Tf(locale.KeyStatsLongest, el, truncateText(lr.AgentDisplayName(), 16))
 			}
 		}
-		runningPart = styleStatusRn.Render(fmt.Sprintf("%s Running: %d%s", spin, m.stats.RunningCount, extra))
+		runningPart = styleStatusRn.Render(m.loc.Tf(locale.KeyStatsRunning, spin, m.stats.RunningCount, extra))
 	}
 
-	failPart := styleMuted.Render(fmt.Sprintf("Failures: 0 (0.0%%)"))
+	failPart := styleMuted.Render(m.loc.Tf(locale.KeyStatsFailures, 0, 0.0))
 	if m.stats.FailedCount > 0 {
-		failPart = styleStatusEr.Render(fmt.Sprintf("Failures: %d (%.1f%%)", m.stats.FailedCount, m.stats.FailureRatePct))
+		failPart = styleStatusEr.Render(m.loc.Tf(locale.KeyStatsFailures, m.stats.FailedCount, m.stats.FailureRatePct))
 	}
 
-	slowPart := ""
-	if m.stats.Slowest != nil {
-		slowPart = styleMuted.Render(fmt.Sprintf("Slowest: %s", FormatDuration(time.Duration(m.stats.Slowest.DurationMS)*time.Millisecond)))
-	}
+	sep := "  │  "
+	maxInnerW := maxInt(20, m.width-2)
 
 	parts := []string{
-		fmt.Sprintf("1h: %d  Today: %d  Total: %d", m.stats.LastHourCount, m.stats.TodayCount, m.stats.TotalCount),
+		m.loc.Tf(locale.KeyStatsCounts, m.stats.LastHourCount, m.stats.TodayCount, m.stats.TotalCount),
 		failPart,
 		runningPart,
-		"Activity(1h): " + spark,
 	}
-	if slowPart != "" && m.width >= 110 {
-		parts = append(parts, slowPart)
+	activityPart := m.loc.T(locale.KeyStatsActivity) + spark
+	if lipgloss.Width(strings.Join(append(parts, activityPart), sep)) <= maxInnerW {
+		parts = append(parts, activityPart)
+	}
+	if m.stats.Slowest != nil {
+		slowPart := styleMuted.Render(m.loc.Tf(locale.KeyStatsSlowest, FormatDuration(time.Duration(m.stats.Slowest.DurationMS)*time.Millisecond)))
+		if lipgloss.Width(strings.Join(append(parts, slowPart), sep)) <= maxInnerW {
+			parts = append(parts, slowPart)
+		}
 	}
 	if mal := m.store.MalformedLines(); mal > 0 {
-		parts = append(parts, styleStatusLg.Render(fmt.Sprintf("skipped %d bad JSONL", mal)))
+		malPart := styleStatusLg.Render(m.loc.Tf(locale.KeyStatsSkippedBadJSONL, mal))
+		if lipgloss.Width(strings.Join(append(parts, malPart), sep)) <= maxInnerW {
+			parts = append(parts, malPart)
+		}
 	}
 
-	line := strings.Join(parts, "  │  ")
-	return styleStatsBar.Width(m.width).Render(line)
+	line := strings.Join(parts, sep)
+	return styleStatsBar.Width(m.width).MaxHeight(1).Render(line)
 }
 
 func (m *Model) renderFilterBar() string {
-	prefix := styleSectionTitle.Render("Filter: ")
+	prefix := styleSectionTitle.Render(m.loc.T(locale.KeyFilterPrefix))
 	var bar string
 	if m.filterActive {
 		bar = prefix + m.filterInput.View()
 	} else {
-		bar = prefix + styleBold.Render(m.query.Raw) + styleMuted.Render("  (Esc to clear, / or f to edit)")
+		bar = prefix + styleBold.Render(m.query.Raw) + styleMuted.Render(m.loc.T(locale.KeyFilterHint))
 	}
 	if m.query.RegexErr != "" {
-		bar += "  " + styleStatusEr.Render("regex err: "+m.query.RegexErr)
+		bar += "  " + styleStatusEr.Render(m.loc.Tf(locale.KeyFilterRegexErr, m.query.RegexErr))
 	}
-	return lipgloss.NewStyle().Padding(0, 1).Width(m.width).Render(bar)
+	return lipgloss.NewStyle().Padding(0, 1).Width(m.width).MaxHeight(1).Render(bar)
 }
 
 // renderOverviewPane draws the calm, Muse-inspired Agent Cards dashboard.
 func (m *Model) renderOverviewPane(height int) string {
 	if !m.logExists && len(m.agentCards) == 0 {
 		return m.renderEmptyState(height,
-			"Waiting for SSH commands...",
-			fmt.Sprintf("Watching %s (file does not exist yet).\nCommands sent through your wrapped SSH key will appear here live as agent cards.", m.logPath),
+			m.loc.T(locale.KeyEmptyWaitingTitle),
+			m.loc.Tf(locale.KeyEmptyWaitingBody, m.logPath),
 		)
 	}
 	if len(m.agentCards) == 0 {
 		if !m.query.Empty() {
-			return m.renderEmptyState(height, "No agents match current filter", "Press Esc to clear filter or / to edit query.")
+			return m.renderEmptyState(height, m.loc.T(locale.KeyEmptyNoAgentsFilterTitle), m.loc.T(locale.KeyEmptyNoAgentsFilterBody))
 		}
-		return m.renderEmptyState(height, "No commands logged yet", fmt.Sprintf("Watching %s", m.logPath))
+		return m.renderEmptyState(height, m.loc.T(locale.KeyEmptyNoCommandsTitle), m.loc.Tf(locale.KeyEmptyWatchingPath, m.logPath))
 	}
 
 	var lines []string
-	title := styleSectionTitle.Render(fmt.Sprintf("Agents & Sessions (%d)", len(m.agentCards))) +
-		styleMuted.Render("   Enter: open timeline  ·  2: All feed  ·  n: jump to failures  ·  d: density")
-	lines = append(lines, " "+title)
+	titlePart := styleSectionTitle.Render(m.loc.Tf(locale.KeyOverviewTitle, len(m.agentCards)))
+	hintsAvail := maxInt(0, m.width-1-lipgloss.Width(titlePart))
+	hintsPart := ""
+	if hintsAvail > 4 {
+		hintsPart = styleMuted.Render(truncateText(m.loc.T(locale.KeyOverviewHints), hintsAvail))
+	}
+	lines = append(lines, " "+titlePart+hintsPart)
 
 	avail := height - 2
 	if avail < 3 {
@@ -208,14 +238,14 @@ func (m *Model) renderOverviewPane(height int) string {
 		c := m.agentCards[i]
 		selected := i == m.overviewIdx
 		if m.compact {
-			lines = append(lines, m.renderCompactAgentRow(c, selected, cardW))
+			lines = append(lines, m.renderCompactAgentRow(c, selected, m.width))
 		} else {
 			lines = append(lines, m.renderMuseAgentCard(c, selected, cardW))
 		}
 	}
 
 	if end < len(m.agentCards) {
-		lines = append(lines, styleDim.Render(fmt.Sprintf("   ... %d more agent cards below (j/k to scroll)", len(m.agentCards)-end)))
+		lines = append(lines, styleDim.Render(m.loc.Tf(locale.KeyOverviewMoreCards, len(m.agentCards)-end)))
 	}
 
 	return padToHeight(strings.Join(lines, "\n"), height)
@@ -224,64 +254,88 @@ func (m *Model) renderOverviewPane(height int) string {
 func (m *Model) renderMuseAgentCard(c *AgentSummary, selected bool, cardW int) string {
 	latest := c.Latest
 	icon := styleStatusOK.Render("✓")
-	statusLabel := styleMuted.Render("idle")
+	statusLabel := styleMuted.Render(m.loc.T(locale.KeyStatusIdle))
 	if c.RunningCount > 0 {
 		icon = styleStatusRn.Render(spinnerFrames[m.spinIdx])
 		el := FormatDuration(c.LongestRunning.Elapsed(m.now))
 		stale := m.staleDuration(c.LongestRunning)
 		if stale >= m.staleThreshold {
-			statusLabel = styleStaleBadge.Render(fmt.Sprintf("STALE %s no output", FormatDuration(stale))) +
-				" " + styleStatusLg.Render("running "+el)
+			statusLabel = styleStaleBadge.Render(m.loc.Tf(locale.KeyStatusStaleNoOutput, FormatDuration(stale))) +
+				" " + styleStatusLg.Render(m.loc.Tf(locale.KeyStatusRunningLower, el))
 		} else if c.LongestRunning.Elapsed(m.now) >= 5*time.Second {
-			statusLabel = styleStatusLg.Render(fmt.Sprintf("RUNNING %s", el))
+			statusLabel = styleStatusLg.Render(m.loc.Tf(locale.KeyStatusRunningElapsed, el))
 		} else {
-			statusLabel = styleStatusRn.Render(fmt.Sprintf("RUNNING %s", el))
+			statusLabel = styleStatusRn.Render(m.loc.Tf(locale.KeyStatusRunningElapsed, el))
 		}
 	} else if latest != nil && latest.Status() == events.StatusFailed {
 		icon = styleStatusEr.Render("✗")
-		statusLabel = styleStatusEr.Render(fmt.Sprintf("failed (exit %d)", latest.ExitCode))
+		statusLabel = styleStatusEr.Render(m.loc.Tf(locale.KeyStatusFailedExit, latest.ExitCode))
 	} else if c.FailureCount > 0 {
-		statusLabel = styleStatusLg.Render(fmt.Sprintf("%d fail", c.FailureCount))
+		statusLabel = styleStatusLg.Render(m.loc.Tf(locale.KeyFailCount, c.FailureCount))
 	}
 
-	friendlyTitle := friendlyCommandTitle(latest)
-	agentBadge := AgentBadge(c.DisplayName)
-	when := m.formatTime(c.LastActivity)
+	// Inner width of boxStyle.Width(cardW) with Padding(0, 1) is cardW - 2.
+	innerW := maxInt(30, cardW-2)
+
+	friendlyTitle := m.friendlyCommandTitle(latest)
+	agentBadge := AgentBadge(truncateText(c.DisplayName, 22))
+	when := padLeftWidth(m.formatTime(c.LastActivity), timeColWidth)
 	spark := RenderSparkline(c.SparkBuckets)
+	cmdCount := padLeftWidth(m.loc.Tf(locale.KeyCmdCount, c.TotalCount), 9)
 
-	metaRight := fmt.Sprintf("%s  %d cmds  %s", spark, c.TotalCount, styleMuted.Render(when))
+	metaRight := fmt.Sprintf("%s  %s  %s", spark, cmdCount, styleMuted.Render(when))
 	if c.FailureCount > 0 {
-		metaRight = styleStatusEr.Render(fmt.Sprintf("%d fail", c.FailureCount)) + "  " + metaRight
+		metaRight = styleStatusEr.Render(m.loc.Tf(locale.KeyFailCount, c.FailureCount)) + "  " + metaRight
 	}
 
-	titleLineLeft := fmt.Sprintf("%s %s  %s", icon, styleBold.Render(truncateText(friendlyTitle, maxInt(20, cardW-46))), agentBadge)
-	gap := maxInt(2, cardW-lipgloss.Width(titleLineLeft)-lipgloss.Width(metaRight)-4)
+	// Compute exact available display width for the title so row1 never wraps.
+	fixedRow1W := lipgloss.Width(icon) + 1 + 2 + lipgloss.Width(agentBadge) + 2 + lipgloss.Width(metaRight)
+	availTitleW := maxInt(8, innerW-fixedRow1W)
+	titleLineLeft := fmt.Sprintf("%s %s  %s", icon, styleBold.Render(truncateText(friendlyTitle, availTitleW)), agentBadge)
+	gap := innerW - lipgloss.Width(titleLineLeft) - lipgloss.Width(metaRight)
+	if gap < 1 {
+		gap = 1
+	}
 	row1 := titleLineLeft + strings.Repeat(" ", gap) + metaRight
 
 	// Line 2: calm plain-language activity + class badge + live status.
-	activity := ""
+	row2Prefix := "  " + statusLabel
 	if latest != nil {
-		human := classifier.Humanize(latest.DisplayCommand(), latest.Class, latest.Interactive)
-		cmdSnip := truncateText(latest.DisplayCommand(), maxInt(20, cardW-54))
+		clsBadge := ClassBadge(latest.Class)
+		row2Prefix += "  " + clsBadge + "  "
+		availActW := maxInt(8, innerW-lipgloss.Width(row2Prefix))
+		dispCmd := m.displayCommand(latest)
 		if latest.Label != "" {
-			activity = fmt.Sprintf("%s  %s  %s", ClassBadge(latest.Class), styleMuted.Render(human), styleDim.Render("· "+cmdSnip))
+			human := m.humanizeCommand(dispCmd, latest.Class, latest.Interactive)
+			if human == dispCmd {
+				row2Prefix += styleMuted.Render(truncateText(dispCmd, availActW))
+			} else {
+				humanTrunc := truncateText(human, maxInt(8, availActW/2))
+				remW := availActW - runewidth.StringWidth(humanTrunc) - 4
+				if remW >= 8 {
+					cmdSnip := truncateText(dispCmd, remW)
+					row2Prefix += styleMuted.Render(humanTrunc) + "  " + styleDim.Render("· "+cmdSnip)
+				} else {
+					row2Prefix += styleMuted.Render(truncateText(human, availActW))
+				}
+			}
 		} else {
-			activity = fmt.Sprintf("%s  %s", ClassBadge(latest.Class), styleMuted.Render(cmdSnip))
+			row2Prefix += styleMuted.Render(truncateText(dispCmd, availActW))
 		}
 	}
-	row2 := "  " + statusLabel + "  " + activity
+	row2 := row2Prefix
 
-	// Line 3: if actively running, show live last output snippet or silent duration!
+	// Line 3: if actively running, show live last output snippet or silent duration.
 	body := row1 + "\n" + row2
 	if c.RunningCount > 0 && c.LongestRunning != nil {
 		outInfo := InspectLiveOutputActivity(m.logDir, c.LongestRunning)
-		var liveLine string
+		var liveText string
 		if outInfo.HasOutput {
-			liveLine = styleDim.Render(fmt.Sprintf("  live output: %s (last byte %s)", FormatBytes(outInfo.Bytes), FormatRelative(outInfo.LastByteAt, m.now)))
+			liveText = m.loc.Tf(locale.KeyLiveOutput, FormatBytes(outInfo.Bytes), FormatRelativeLocalized(outInfo.LastByteAt, m.now, m.loc))
 		} else {
-			liveLine = styleDim.Render(fmt.Sprintf("  no output bytes yet (started %s)", FormatRelative(c.LongestRunning.StartTime, m.now)))
+			liveText = m.loc.Tf(locale.KeyNoOutputYet, FormatRelativeLocalized(c.LongestRunning.StartTime, m.now, m.loc))
 		}
-		body += "\n" + liveLine
+		body += "\n" + styleDim.Render(truncateText(liveText, innerW))
 	}
 
 	boxStyle := styleCard
@@ -294,7 +348,7 @@ func (m *Model) renderMuseAgentCard(c *AgentSummary, selected bool, cardW int) s
 	} else if selected {
 		boxStyle = styleCardSelected
 	}
-	return " " + boxStyle.Width(cardW).Render(body)
+	return boxStyle.Width(cardW).Render(body)
 }
 
 func (m *Model) renderCompactAgentRow(c *AgentSummary, selected bool, width int) string {
@@ -304,15 +358,18 @@ func (m *Model) renderCompactAgentRow(c *AgentSummary, selected bool, width int)
 	} else if c.Latest != nil && c.Latest.Status() == events.StatusFailed {
 		icon = styleStatusEr.Render("✗")
 	}
-	title := truncateText(friendlyCommandTitle(c.Latest), maxInt(16, width-62))
-	line := fmt.Sprintf(" %s %-22s  %-28s  %3d cmds  %s  %s",
-		icon,
-		AgentBadge(truncateText(c.DisplayName, 22)),
-		title,
-		c.TotalCount,
-		RenderSparkline(c.SparkBuckets),
-		styleMuted.Render(m.formatTime(c.LastActivity)),
-	)
+
+	agentCol := AgentBadge(fitWidth(c.DisplayName, 22))
+	cmdCol := padLeftWidth(m.loc.Tf(locale.KeyCmdCountShort, c.TotalCount), 8)
+	sparkCol := RenderSparkline(c.SparkBuckets)
+	timeCol := styleMuted.Render(padLeftWidth(truncateText(m.formatTime(c.LastActivity), timeColWidth), timeColWidth))
+
+	rightPart := fmt.Sprintf("  %s  %s  %s", cmdCol, sparkCol, timeCol)
+	leftPrefix := fmt.Sprintf(" %s %s  ", icon, agentCol)
+	titleW := maxInt(10, width-lipgloss.Width(leftPrefix)-lipgloss.Width(rightPart)-1)
+	titleCol := fitWidth(m.friendlyCommandTitle(c.Latest), titleW)
+
+	line := leftPrefix + titleCol + rightPart
 	if selected {
 		return styleRowSelected.Width(width).Render(line)
 	}
@@ -326,18 +383,21 @@ func (m *Model) renderFeedPane(height int, agentCard *AgentSummary) string {
 
 	// Agent header banner when inside a per-agent timeline pane.
 	if agentCard != nil {
-		hdr := fmt.Sprintf("%s  %s  %d cmds",
+		hdr := fmt.Sprintf("%s  %s  %s",
 			AgentBadge(agentCard.DisplayName),
 			RenderSparkline(agentCard.SparkBuckets),
-			agentCard.TotalCount,
+			m.loc.Tf(locale.KeyCmdCount, agentCard.TotalCount),
 		)
 		if agentCard.RunningCount > 0 {
-			hdr += "  " + styleStatusRn.Render(fmt.Sprintf("%s %d running", spinnerFrames[m.spinIdx], agentCard.RunningCount))
+			hdr += "  " + styleStatusRn.Render(m.loc.Tf(locale.KeyAgentHeaderRunning, spinnerFrames[m.spinIdx], agentCard.RunningCount))
 		}
 		if agentCard.FailureCount > 0 {
-			hdr += "  " + styleStatusEr.Render(fmt.Sprintf("%d failed", agentCard.FailureCount))
+			hdr += "  " + styleStatusEr.Render(m.loc.Tf(locale.KeyAgentHeaderFailed, agentCard.FailureCount))
 		}
-		hdr += styleMuted.Render("   (Esc: Overview · x: inline expand · Enter: full detail)")
+		remW := maxInt(0, m.width-1-lipgloss.Width(hdr))
+		if remW > 4 {
+			hdr += styleMuted.Render(truncateText(m.loc.T(locale.KeyAgentHeaderHints), remW))
+		}
 		blocks = append(blocks, " "+hdr)
 	}
 
@@ -352,6 +412,13 @@ func (m *Model) renderFeedPane(height int, agentCard *AgentSummary) string {
 		blocks = append(blocks, m.renderRunningBanner(running))
 	}
 
+	isTimeline := agentCard != nil
+	var layout globalColLayout
+	if !isTimeline && len(m.visibleRecs) > 0 {
+		layout = m.computeGlobalColLayout(m.visibleRecs)
+		blocks = append(blocks, m.renderGlobalColumnHeader(layout))
+	}
+
 	usedLines := 0
 	for _, b := range blocks {
 		usedLines += strings.Count(b, "\n") + 1
@@ -362,13 +429,13 @@ func (m *Model) renderFeedPane(height int, agentCard *AgentSummary) string {
 	}
 
 	if len(m.visibleRecs) == 0 {
-		msg := "No commands in this view."
+		msg := m.loc.T(locale.KeyFeedEmptyView)
 		if !m.logExists {
-			msg = fmt.Sprintf("Waiting for %s to be created...", m.logPath)
+			msg = m.loc.Tf(locale.KeyFeedEmptyWaiting, m.logPath)
 		} else if !m.query.Empty() {
-			msg = "No commands match filter: " + m.query.Raw
+			msg = m.loc.Tf(locale.KeyFeedEmptyFilter, m.query.Raw)
 		}
-		blocks = append(blocks, m.renderEmptyState(listHeight, msg, "Press Esc to clear filters or 1 for Overview."))
+		blocks = append(blocks, m.renderEmptyState(listHeight, msg, m.loc.T(locale.KeyFeedEmptyHint)))
 		return padToHeight(strings.Join(blocks, "\n"), height)
 	}
 
@@ -387,7 +454,6 @@ func (m *Model) renderFeedPane(height int, agentCard *AgentSummary) string {
 
 	var rows []string
 	linesUsed := 0
-	isTimeline := agentCard != nil
 
 	for i := m.feedScroll; i < len(m.visibleRecs) && linesUsed < listHeight; i++ {
 		rec := m.visibleRecs[i]
@@ -398,7 +464,7 @@ func (m *Model) renderFeedPane(height int, agentCard *AgentSummary) string {
 		if isTimeline {
 			rendered = m.renderTimelineStep(rec, selected, expanded, i == len(m.visibleRecs)-1)
 		} else {
-			rendered = m.renderGlobalRow(rec, selected, expanded)
+			rendered = m.renderGlobalRow(rec, selected, expanded, layout)
 		}
 		h := strings.Count(rendered, "\n") + 1
 		if linesUsed+h > listHeight && linesUsed > 0 {
@@ -412,7 +478,45 @@ func (m *Model) renderFeedPane(height int, agentCard *AgentSummary) string {
 	return padToHeight(strings.Join(blocks, "\n"), height)
 }
 
+func (m *Model) computeGlobalColLayout(recs []*events.CommandRecord) globalColLayout {
+	l := globalColLayout{
+		statusW: statusColWidth,
+		timeW:   timeColWidth,
+		agentW:  agentColWidth,
+		classW:  maxInt(8, runewidth.StringWidth(m.loc.T(locale.KeyColClass))),
+		durW:    maxInt(7, runewidth.StringWidth(m.loc.T(locale.KeyColDuration))),
+		ioW:     maxInt(4, runewidth.StringWidth(m.loc.T(locale.KeyColIO))),
+	}
+	for _, r := range recs {
+		if w := lipgloss.Width(ClassBadge(r.Class)); w > l.classW {
+			l.classW = w
+		}
+		if w := lipgloss.Width(m.renderDurationToken(r)); w > l.durW {
+			l.durW = w
+		}
+		if w := lipgloss.Width(m.renderPayloadBadges(r)); w > l.ioW {
+			l.ioW = w
+		}
+	}
+	return l
+}
+
+func (m *Model) renderGlobalColumnHeader(l globalColLayout) string {
+	line := fmt.Sprintf("  %s %s %s %s %s %s %s",
+		fitWidth(m.loc.T(locale.KeyColStatus), l.statusW),
+		fitWidth(m.loc.T(locale.KeyColTime), l.timeW),
+		fitWidth(m.loc.T(locale.KeyColAgent), l.agentW),
+		fitWidth(m.loc.T(locale.KeyColClass), l.classW),
+		padLeftWidth(truncateText(m.loc.T(locale.KeyColDuration), l.durW), l.durW),
+		fitWidth(m.loc.T(locale.KeyColIO), l.ioW),
+		m.loc.T(locale.KeyColCommand),
+	)
+	return styleColHeader.Render(truncateText(line, maxInt(20, m.width-1)))
+}
+
 func (m *Model) renderRunningBanner(running []*events.CommandRecord) string {
+	bannerW := maxInt(40, m.width-4)
+	innerW := maxInt(30, bannerW-2)
 	anyStale := false
 	var lines []string
 	maxShow := minInt(len(running), 3)
@@ -427,58 +531,74 @@ func (m *Model) renderRunningBanner(running []*events.CommandRecord) string {
 		if el >= 5*time.Second {
 			timerStyle = styleStatusLg
 		}
-		staleTag := styleMuted.Render(fmt.Sprintf("out %s", FormatBytes(outInfo.Bytes)))
+		timerTok := timerStyle.Render(spin + " " + FormatDuration(el))
+		agentTok := AgentBadge(truncateText(r.AgentDisplayName(), 18))
+		clsTok := ClassBadge(r.Class)
+
+		staleTag := styleMuted.Render(m.loc.Tf(locale.KeyRunningBannerOut, FormatBytes(outInfo.Bytes)))
 		if stale >= m.staleThreshold {
 			anyStale = true
-			staleTag = styleStaleBadge.Render(fmt.Sprintf("⚠ STALE %s idle", FormatDuration(stale)))
+			staleTag = styleStaleBadge.Render(m.loc.Tf(locale.KeyRunningBannerStale, FormatDuration(stale)))
 		}
 
-		title := friendlyCommandTitle(r)
-		line := fmt.Sprintf("%s %s  %s  %s  %s  %s",
-			timerStyle.Render(spin+" "+FormatDuration(el)),
-			AgentBadge(truncateText(r.AgentDisplayName(), 18)),
-			ClassBadge(r.Class),
-			styleBold.Render(truncateText(title, maxInt(16, m.width-66))),
-			staleTag,
-			styleDim.Render(truncateText(r.DisplayCommand(), 28)),
-		)
+		prefix := fmt.Sprintf("%s  %s  %s  ", timerTok, agentTok, clsTok)
+		remW := innerW - lipgloss.Width(prefix) - lipgloss.Width(staleTag) - 2
+		title := m.friendlyCommandTitle(r)
+		var line string
+		if remW > 26 {
+			cmdW := minInt(24, remW/3)
+			titleW := maxInt(10, remW-cmdW-2)
+			line = fmt.Sprintf("%s%s  %s  %s",
+				prefix,
+				styleBold.Render(truncateText(title, titleW)),
+				staleTag,
+				styleDim.Render(truncateText(m.displayCommand(r), cmdW)),
+			)
+		} else {
+			titleW := maxInt(8, remW)
+			line = fmt.Sprintf("%s%s  %s",
+				prefix,
+				styleBold.Render(truncateText(title, titleW)),
+				staleTag,
+			)
+		}
 		lines = append(lines, line)
 	}
 	if len(running) > maxShow {
-		lines = append(lines, styleMuted.Render(fmt.Sprintf("... and %d more running", len(running)-maxShow)))
+		lines = append(lines, styleMuted.Render(m.loc.Tf(locale.KeyRunningBannerMore, len(running)-maxShow)))
 	}
 
 	bannerStyle := styleRunningBanner
 	if anyStale {
 		bannerStyle = styleStaleBanner
 	}
-	header := styleSectionTitle.Render(fmt.Sprintf("Running Now (%d)", len(running)))
-	return " " + bannerStyle.Width(maxInt(40, m.width-4)).Render(header+"\n"+strings.Join(lines, "\n"))
+	header := styleSectionTitle.Render(m.loc.Tf(locale.KeyRunningBannerTitle, len(running)))
+	return bannerStyle.Width(bannerW).Render(header + "\n" + strings.Join(lines, "\n"))
 }
 
-func (m *Model) renderGlobalRow(r *events.CommandRecord, selected, expanded bool) string {
-	statusStr := m.renderStatusToken(r)
-	ts := styleMuted.Render(fmt.Sprintf("%-9s", m.formatTime(r.StartTime)))
-	agent := AgentBadge(fmt.Sprintf("%-16s", truncateText(r.AgentDisplayName(), 16)))
-	cls := ClassBadge(r.Class)
-	dur := m.renderDurationToken(r)
-	ioBadges := renderPayloadBadges(r)
+func (m *Model) renderGlobalRow(r *events.CommandRecord, selected, expanded bool, l globalColLayout) string {
+	statusStr := padRightWidth(m.renderStatusToken(r), l.statusW)
+	ts := styleMuted.Render(fitWidth(m.formatTime(r.StartTime), l.timeW))
+	agent := AgentBadge(fitWidth(r.AgentDisplayName(), l.agentW))
+	cls := padRightWidth(ClassBadge(r.Class), l.classW)
+	dur := padLeftWidth(m.renderDurationToken(r), l.durW)
+	ioBadges := padRightWidth(m.renderPayloadBadges(r), l.ioW)
 
 	prefix := " "
 	if selected {
 		prefix = "▸"
 	}
 
-	previewW := maxInt(16, m.width-68)
-	title := friendlyCommandTitle(r)
-	line1 := fmt.Sprintf("%s %s %s %s %s %s %s %s",
-		prefix, statusStr, ts, agent, cls, dur, ioBadges, truncateText(title, previewW))
+	rowPrefix := fmt.Sprintf("%s %s %s %s %s %s %s ", prefix, statusStr, ts, agent, cls, dur, ioBadges)
+	previewW := maxInt(10, m.width-lipgloss.Width(rowPrefix)-1)
+	title := m.friendlyCommandTitle(r)
+	line1 := rowPrefix + truncateText(title, previewW)
 
 	var out string
 	if m.compact {
 		out = line1
 	} else {
-		cmdLine := styleDim.Render("    " + truncateText(r.DisplayCommand(), maxInt(20, m.width-8)))
+		cmdLine := styleDim.Render("    " + truncateText(m.displayCommand(r), maxInt(20, m.width-6)))
 		out = line1 + "\n" + cmdLine
 	}
 
@@ -511,31 +631,27 @@ func (m *Model) renderTimelineStep(r *events.CommandRecord, selected, expanded, 
 		marker = "▸"
 	}
 
-	title := friendlyCommandTitle(r)
-	ts := styleMuted.Render(m.formatTime(r.StartTime))
+	ts := styleMuted.Render(fitWidth(m.formatTime(r.StartTime), timeColWidth))
 	dur := m.renderDurationToken(r)
-	ioBadges := renderPayloadBadges(r)
+	ioBadges := m.renderPayloadBadges(r)
+	cls := ClassBadge(r.Class)
 	exitTag := ""
 	if r.Status() == events.StatusFailed {
-		exitTag = " " + styleStatusEr.Render(fmt.Sprintf("exit %d", r.ExitCode))
+		exitTag = " " + styleStatusEr.Render(m.loc.Tf(locale.KeyExitCode, r.ExitCode))
 	}
 
-	line1 := fmt.Sprintf("%s %s %s  %s  %s  %s%s  %s",
-		marker,
-		node,
-		styleBold.Render(truncateText(title, maxInt(18, m.width-58))),
-		ClassBadge(r.Class),
-		dur,
-		ts,
-		exitTag,
-		ioBadges,
-	)
+	leftMark := fmt.Sprintf("%s %s ", marker, node)
+	rightMeta := fmt.Sprintf("  %s  %s  %s%s  %s", cls, dur, ts, exitTag, ioBadges)
+	titleW := maxInt(12, m.width-lipgloss.Width(leftMark)-lipgloss.Width(rightMeta)-1)
+	title := m.friendlyCommandTitle(r)
+
+	line1 := leftMark + styleBold.Render(truncateText(title, titleW)) + rightMeta
 
 	var out string
 	if m.compact {
 		out = line1
 	} else {
-		sub := fmt.Sprintf("  %s  %s", connector, styleDim.Render(truncateText(r.DisplayCommand(), maxInt(20, m.width-10))))
+		sub := fmt.Sprintf("  %s  %s", connector, styleDim.Render(truncateText(m.displayCommand(r), maxInt(20, m.width-8))))
 		out = line1 + "\n" + sub
 	}
 
@@ -549,36 +665,41 @@ func (m *Model) renderTimelineStep(r *events.CommandRecord, selected, expanded, 
 }
 
 func (m *Model) renderInlineExpansion(r *events.CommandRecord) string {
+	boxW := maxInt(36, m.width-8)
+	innerW := maxInt(28, boxW-3)
 	var b strings.Builder
-	b.WriteString(styleSectionTitle.Render("Command: ") + r.Command + "\n")
-	if so, _, ok := ReadPayloadFormatted(r.LiveStdoutPath(m.logDir), 4096); ok && so != "" {
-		b.WriteString(styleMuted.Render("Stdout (preview):") + "\n" + tailLines(so, 6) + "\n")
+	b.WriteString(styleSectionTitle.Render(m.loc.T(locale.KeyInlineCommand)) + wrapHard(r.Command, innerW) + "\n")
+	if so, _, ok := ReadPayloadFormattedLocalized(r.LiveStdoutPath(m.logDir), 4096, m.loc); ok && so != "" {
+		b.WriteString(styleMuted.Render(m.loc.T(locale.KeyInlineStdoutPreview)) + "\n" + tailLines(so, 6) + "\n")
 	}
-	if se, _, ok := ReadPayloadFormatted(r.LiveStderrPath(m.logDir), 4096); ok && se != "" {
-		b.WriteString(styleStatusEr.Render("Stderr (preview):") + "\n" + tailLines(se, 4) + "\n")
+	if se, _, ok := ReadPayloadFormattedLocalized(r.LiveStderrPath(m.logDir), 4096, m.loc); ok && se != "" {
+		b.WriteString(styleStatusEr.Render(m.loc.T(locale.KeyInlineStderrPreview)) + "\n" + tailLines(se, 4) + "\n")
 	}
-	b.WriteString(styleDim.Render("Press Enter for full-truth view (complete output, stdin, raw events) · y copy cmd · Y copy output"))
-	return styleInlineBox.Width(maxInt(36, m.width-8)).Render(b.String())
+	b.WriteString(styleDim.Render(truncateText(m.loc.T(locale.KeyInlineHint), innerW)))
+	return styleInlineBox.Width(boxW).Render(b.String())
 }
 
 // renderDetailScreen renders the Full-Truth Detail Inspector.
 func (m *Model) renderDetailScreen(height int) string {
 	rec := m.store.Get(m.detailID)
 	if rec == nil {
-		return padToHeight("Command not found. Press Esc to return.", height)
+		return padToHeight(m.loc.T(locale.KeyDetailNotFound), height)
 	}
 
+	hdrW := maxInt(40, m.width-2)
+	innerW := maxInt(32, hdrW-2)
+
 	// Metadata header card
-	statusStr := m.renderStatusToken(rec)
+	statusStr := m.renderStatusTokenCompact(rec)
 	if rec.HasEnd {
-		statusStr += styleMuted.Render(fmt.Sprintf(" (exit %d)", rec.ExitCode))
+		statusStr += styleMuted.Render(m.loc.Tf(locale.KeyDetailExitSuffix, rec.ExitCode))
 	}
 	if rec.Status() == events.StatusRunning {
 		stale := m.staleDuration(rec)
 		if stale >= m.staleThreshold {
-			statusStr += "  " + styleStaleBadge.Render(fmt.Sprintf("⚠ STALE %s since last output", FormatDuration(stale)))
+			statusStr += "  " + styleStaleBadge.Render(m.loc.Tf(locale.KeyDetailStaleSince, FormatDuration(stale)))
 		} else {
-			statusStr += "  " + styleStatusRn.Render("● STREAMING LIVE")
+			statusStr += "  " + styleStatusRn.Render(m.loc.T(locale.KeyDetailStreamingLive))
 		}
 	}
 
@@ -586,34 +707,46 @@ func (m *Model) renderDetailScreen(height int) string {
 	startRel := "-"
 	if !rec.StartTime.IsZero() {
 		startAbs = rec.StartTime.Format("2006-01-02 15:04:05.000")
-		startRel = FormatRelative(rec.StartTime, m.now)
+		startRel = FormatRelativeLocalized(rec.StartTime, m.now, m.loc)
 	}
-	endInfo := "still running"
+	endInfo := m.loc.T(locale.KeyDetailStillRunning)
 	if rec.HasEnd {
-		endInfo = fmt.Sprintf("%s (%s) · %dms", rec.EndTime.Format("15:04:05.000"), FormatRelative(rec.EndTime, m.now), rec.DurationMS)
+		endInfo = m.loc.Tf(locale.KeyDetailEndFormat, rec.EndTime.Format("15:04:05.000"), FormatRelativeLocalized(rec.EndTime, m.now, m.loc), rec.DurationMS)
 	} else {
-		endInfo = fmt.Sprintf("elapsed %s", FormatDuration(rec.Elapsed(m.now)))
+		endInfo = m.loc.Tf(locale.KeyDetailElapsed, FormatDuration(rec.Elapsed(m.now)))
 	}
 
-	line1 := fmt.Sprintf("%s  %s  %s  %s  ID: %s",
+	agentTok := AgentBadge(rec.AgentDisplayName())
+	clsTok := ClassBadge(rec.Class)
+	idTok := m.loc.Tf(locale.KeyDetailIDLabel, styleMuted.Render(rec.ID))
+	fixedLine1W := lipgloss.Width(statusStr) + 2 + lipgloss.Width(agentTok) + 2 + lipgloss.Width(clsTok) + 2 + 2 + lipgloss.Width(idTok)
+	availTitleW := maxInt(10, innerW-fixedLine1W)
+
+	line1 := fmt.Sprintf("%s  %s  %s  %s  %s",
 		statusStr,
-		AgentBadge(rec.AgentDisplayName()),
-		ClassBadge(rec.Class),
-		styleBold.Render(truncateText(friendlyCommandTitle(rec), maxInt(16, m.width-66))),
-		styleMuted.Render(rec.ID),
+		agentTok,
+		clsTok,
+		styleBold.Render(truncateText(m.friendlyCommandTitle(rec), availTitleW)),
+		idTok,
 	)
-	line2 := fmt.Sprintf("Start: %s (%s)  │  End: %s  │  PID: %d  │  TTY: %v  │  IP: %s",
-		startAbs, startRel, endInfo, rec.PID, rec.TTY, nonEmpty(rec.RemoteIP, "-"))
-	line3 := fmt.Sprintf("Stdin: %s%s  │  Stdout: %s%s  │  Stderr: %s%s  │  Label: %s",
-		FormatBytes(rec.StdinBytes), truncFlag(rec.StdinTruncated),
-		FormatBytes(maxInt64(rec.StdoutBytes, m.stdoutTailer.Offset)), truncFlag(rec.StdoutTruncated),
-		FormatBytes(maxInt64(rec.StderrBytes, m.stderrTailer.Offset)), truncFlag(rec.StderrTruncated),
-		nonEmpty(rec.Label, "(none)"),
-	)
-	hdr := styleDetailHeader.Width(maxInt(40, m.width-2)).Render(line1 + "\n" + styleMuted.Render(line2) + "\n" + styleMuted.Render(line3))
+	line2 := truncateText(m.loc.Tf(locale.KeyDetailMetaLine2,
+		startAbs, startRel, endInfo, rec.PID, rec.TTY, nonEmpty(rec.RemoteIP, "-")), innerW)
+	line3 := truncateText(m.loc.Tf(locale.KeyDetailMetaLine3,
+		FormatBytes(rec.StdinBytes), m.truncFlag(rec.StdinTruncated),
+		FormatBytes(maxInt64(rec.StdoutBytes, m.stdoutTailer.Offset)), m.truncFlag(rec.StdoutTruncated),
+		FormatBytes(maxInt64(rec.StderrBytes, m.stderrTailer.Offset)), m.truncFlag(rec.StderrTruncated),
+		nonEmpty(rec.Label, m.loc.T(locale.KeyDetailNone)),
+	), innerW)
+	hdr := styleDetailHeader.Width(hdrW).Render(line1 + "\n" + styleMuted.Render(line2) + "\n" + styleMuted.Render(line3))
 
 	// Detail sub-tabs
-	tabNames := []string{"1:All", "2:Command", "3:Stdin", "4:Output", "5:Raw Events"}
+	tabNames := []string{
+		m.loc.T(locale.KeyDetailTabAll),
+		m.loc.T(locale.KeyDetailTabCommand),
+		m.loc.T(locale.KeyDetailTabStdin),
+		m.loc.T(locale.KeyDetailTabOutput),
+		m.loc.T(locale.KeyDetailTabRaw),
+	}
 	var tabs []string
 	for i, name := range tabNames {
 		if DetailTab(i) == m.detailTab {
@@ -622,9 +755,20 @@ func (m *Model) renderDetailScreen(height int) string {
 			tabs = append(tabs, styleTabInactive.Render(name))
 		}
 	}
-	tabBar := " " + strings.Join(tabs, " ") +
-		styleMuted.Render(fmt.Sprintf("   [scroll %3.0f%%  ·  y:copy cmd  Y:copy out  F:follow(%v)  Esc:back]",
-			m.detailVP.ScrollPercent()*100, m.follow))
+	followTxt := m.loc.T(locale.KeyBoolOff)
+	if m.follow {
+		followTxt = m.loc.T(locale.KeyBoolOn)
+	}
+	tabsJoined := " " + strings.Join(tabs, " ")
+	statusAvail := maxInt(0, m.width-lipgloss.Width(tabsJoined)-1)
+	tabStatus := ""
+	if statusAvail > 4 {
+		tabStatus = styleMuted.Render(truncateText(
+			m.loc.Tf(locale.KeyDetailTabStatus, m.detailVP.ScrollPercent()*100, followTxt),
+			statusAvail,
+		))
+	}
+	tabBar := tabsJoined + tabStatus
 
 	return hdr + "\n" + tabBar + "\n" + m.detailVP.View()
 }
@@ -634,20 +778,20 @@ func (m *Model) renderDetailBody(rec *events.CommandRecord) string {
 	wrapW := maxInt(36, m.detailVP.Width-2)
 
 	writeCommand := func() {
-		b.WriteString(styleSectionTitle.Render("── Full Command (complete, never truncated) ──") + "\n")
+		b.WriteString(styleSectionTitle.Render(m.loc.T(locale.KeyDetailSectionCommand)) + "\n")
 		b.WriteString(wrapHard(rec.Command, wrapW) + "\n\n")
 	}
 
 	writeStdin := func() {
-		b.WriteString(styleSectionTitle.Render(fmt.Sprintf("── Stdin Payload (%s) ──", FormatBytes(rec.StdinBytes))) + "\n")
+		b.WriteString(styleSectionTitle.Render(m.loc.Tf(locale.KeyDetailSectionStdin, FormatBytes(rec.StdinBytes))) + "\n")
 		p := rec.LiveStdinPath(m.logDir)
-		if content, sz, ok := ReadPayloadFormatted(p, 0); ok && sz > 0 {
-			b.WriteString(styleDim.Render("File: "+p) + "\n")
+		if content, sz, ok := ReadPayloadFormattedLocalized(p, 0, m.loc); ok && sz > 0 {
+			b.WriteString(styleDim.Render(m.loc.Tf(locale.KeyDetailFileLabel, p)) + "\n")
 			b.WriteString(content + "\n\n")
 		} else if rec.StdinBytes > 0 {
-			b.WriteString(styleMuted.Render(fmt.Sprintf("(%d bytes observed; capture disabled or unavailable)", rec.StdinBytes)) + "\n\n")
+			b.WriteString(styleMuted.Render(m.loc.Tf(locale.KeyDetailStdinUnavailable, rec.StdinBytes)) + "\n\n")
 		} else {
-			b.WriteString(styleDim.Render("(empty stdin)") + "\n\n")
+			b.WriteString(styleDim.Render(m.loc.T(locale.KeyDetailStdinEmpty)) + "\n\n")
 		}
 	}
 
@@ -656,52 +800,52 @@ func (m *Model) renderDetailBody(rec *events.CommandRecord) string {
 		stdoutPath := rec.LiveStdoutPath(m.logDir)
 		var stdoutText string
 		if len(m.stdoutTailer.Buf) > 0 && m.tailedRecID == rec.ID {
-			stdoutText = FormatPayloadBytes(m.stdoutTailer.Buf)
-		} else if content, _, ok := ReadPayloadFormatted(stdoutPath, 0); ok {
+			stdoutText = FormatPayloadBytesLocalized(m.stdoutTailer.Buf, m.loc)
+		} else if content, _, ok := ReadPayloadFormattedLocalized(stdoutPath, 0, m.loc); ok {
 			stdoutText = content
 		}
 
 		stderrPath := rec.LiveStderrPath(m.logDir)
 		var stderrText string
 		if len(m.stderrTailer.Buf) > 0 && m.tailedRecID == rec.ID {
-			stderrText = FormatPayloadBytes(m.stderrTailer.Buf)
-		} else if content, _, ok := ReadPayloadFormatted(stderrPath, 0); ok {
+			stderrText = FormatPayloadBytesLocalized(m.stderrTailer.Buf, m.loc)
+		} else if content, _, ok := ReadPayloadFormattedLocalized(stderrPath, 0, m.loc); ok {
 			stderrText = content
 		}
 
 		liveTag := ""
 		if rec.Status() == events.StatusRunning {
-			liveTag = " [LIVE TAILING]"
+			liveTag = m.loc.T(locale.KeyDetailLiveTailingTag)
 		}
 
-		b.WriteString(styleSectionTitle.Render(fmt.Sprintf("── Stdout (%s)%s ──", FormatBytes(maxInt64(rec.StdoutBytes, int64(len(m.stdoutTailer.Buf)))), liveTag)) + "\n")
+		b.WriteString(styleSectionTitle.Render(m.loc.Tf(locale.KeyDetailSectionStdout, FormatBytes(maxInt64(rec.StdoutBytes, int64(len(m.stdoutTailer.Buf)))), liveTag)) + "\n")
 		if stdoutText != "" {
-			b.WriteString(styleDim.Render("File: "+stdoutPath) + "\n")
+			b.WriteString(styleDim.Render(m.loc.Tf(locale.KeyDetailFileLabel, stdoutPath)) + "\n")
 			b.WriteString(stdoutText + "\n\n")
 		} else {
-			b.WriteString(styleDim.Render("(no stdout captured)") + "\n\n")
+			b.WriteString(styleDim.Render(m.loc.T(locale.KeyDetailStdoutEmpty)) + "\n\n")
 		}
 
-		b.WriteString(styleStatusEr.Render(fmt.Sprintf("── Stderr (%s)%s ──", FormatBytes(maxInt64(rec.StderrBytes, int64(len(m.stderrTailer.Buf)))), liveTag)) + "\n")
+		b.WriteString(styleStatusEr.Render(m.loc.Tf(locale.KeyDetailSectionStderr, FormatBytes(maxInt64(rec.StderrBytes, int64(len(m.stderrTailer.Buf)))), liveTag)) + "\n")
 		if stderrText != "" {
-			b.WriteString(styleDim.Render("File: "+stderrPath) + "\n")
+			b.WriteString(styleDim.Render(m.loc.Tf(locale.KeyDetailFileLabel, stderrPath)) + "\n")
 			b.WriteString(stderrText + "\n\n")
 		} else {
-			b.WriteString(styleDim.Render("(no stderr captured)") + "\n\n")
+			b.WriteString(styleDim.Render(m.loc.T(locale.KeyDetailStderrEmpty)) + "\n\n")
 		}
 	}
 
 	writeRaw := func() {
-		b.WriteString(styleSectionTitle.Render("── Raw JSONL Log Events ──") + "\n")
+		b.WriteString(styleSectionTitle.Render(m.loc.T(locale.KeyDetailSectionRaw)) + "\n")
 		if rec.RawStart != "" {
-			b.WriteString(styleMuted.Render("start: ") + wrapHard(rec.RawStart, wrapW) + "\n\n")
+			b.WriteString(styleMuted.Render(m.loc.T(locale.KeyDetailRawStartLabel)) + wrapHard(rec.RawStart, wrapW) + "\n\n")
 		} else {
-			b.WriteString(styleDim.Render("start: (missing)\n\n"))
+			b.WriteString(styleDim.Render(m.loc.T(locale.KeyDetailRawStartMissing)) + "\n\n")
 		}
 		if rec.RawEnd != "" {
-			b.WriteString(styleMuted.Render("end:   ") + wrapHard(rec.RawEnd, wrapW) + "\n\n")
+			b.WriteString(styleMuted.Render(m.loc.T(locale.KeyDetailRawEndLabel)) + wrapHard(rec.RawEnd, wrapW) + "\n\n")
 		} else {
-			b.WriteString(styleDim.Render("end:   (not yet completed)\n\n"))
+			b.WriteString(styleDim.Render(m.loc.T(locale.KeyDetailRawEndPending)) + "\n\n")
 		}
 	}
 
@@ -725,39 +869,43 @@ func (m *Model) renderDetailBody(rec *events.CommandRecord) string {
 }
 
 func (m *Model) renderHelpOverlay() string {
+	const keyColW = 18
+	row := func(keyText, desc string) string {
+		return "  " + padRightWidth(keyText, keyColW) + desc
+	}
+	indent := strings.Repeat(" ", 2+keyColW)
+
 	help := strings.Join([]string{
-		styleSectionTitle.Render("pigeonmusewatch - Keyboard & Mouse Reference"),
+		styleSectionTitle.Render(m.loc.T(locale.KeyHelpTitle)),
+		styleBold.Render(m.loc.T(locale.KeyHelpSecNav)),
+		row("1 / 2 / 3-9", m.loc.T(locale.KeyHelpNavPanes)),
+		row("Tab / Shift-Tab", m.loc.T(locale.KeyHelpNavCycle)),
+		row("j / k, ↑ / ↓", m.loc.T(locale.KeyHelpNavMove)),
+		row("g / G", m.loc.T(locale.KeyHelpNavEdge)),
+		row("Enter", m.loc.T(locale.KeyHelpNavEnter)),
+		row("x / →", m.loc.T(locale.KeyHelpNavExpand)),
+		row("Esc / Backspace", m.loc.T(locale.KeyHelpNavBack)),
 		"",
-		styleBold.Render("Navigation & Panes"),
-		"  1 / 2 / 3-9       Jump to Overview, All, or Agent Panes",
-		"  Tab / Shift-Tab   Cycle through Overview, All, and Agent Panes",
-		"  j / k or ↑ / ↓    Move selection (or scroll in Detail View)",
-		"  g / G             Jump to top / bottom",
-		"  Enter             Open Agent Timeline (Overview) or Full-Truth Detail View",
-		"  x / →             Toggle inline step expansion in Timeline / All feed",
-		"  Esc / Backspace   Close Detail View, clear filter, or return to Overview",
+		styleBold.Render(m.loc.T(locale.KeyHelpSecFilter)),
+		row(m.loc.T(locale.KeyHelpKeySlashOrF), m.loc.T(locale.KeyHelpFilterOpen)),
+		indent + m.loc.T(locale.KeyHelpFilterSyntax1),
+		indent + m.loc.T(locale.KeyHelpFilterSyntax2),
+		indent + m.loc.T(locale.KeyHelpFilterSyntax3),
+		indent + m.loc.T(locale.KeyHelpFilterNote),
+		row("s / c", m.loc.T(locale.KeyHelpFilterQuick)),
+		row("n / N", m.loc.T(locale.KeyHelpFilterFailJmp)),
 		"",
-		styleBold.Render("Power-User Filtering & Search"),
-		"  /  or  f          Open Filter/Search bar",
-		"                    Syntax: agent:<name> session:<id> stream:<name>",
-		"                            class:<cls> status:<running|ok|fail>",
-		"                            re:<regex> or /<regex>/  or free text",
-		"                    Free text & regex match BOTH commands AND captured output.",
-		"  s / c             Quick-cycle status filter / class filter",
-		"  n / N             Jump to next / previous failed command (or failed agent)",
-		"",
-		styleBold.Render("Live Monitoring, Clipboard & Export"),
-		"  p                 Pause / resume live log & output tailing",
-		"  F                 Toggle Follow mode (pin to newest / auto-scroll output)",
-		"  o                 Toggle sort order (newest-first vs oldest-first)",
-		"  d                 Toggle density (comfortable vs compact)",
-		"  t                 Toggle timestamps (relative vs absolute)",
-		"  y / Y             Copy selected command / captured output to clipboard",
-		"  E                 Export current view to Markdown + JSONL in logs/exports/",
-		"  Mouse             Wheel scrolls; click tabs to switch; click row/card twice to open",
-		"  ? / q             Toggle this help / Quit",
-		"",
-		styleMuted.Render("Press ?, Esc, or Enter to close this help screen."),
+		styleBold.Render(m.loc.T(locale.KeyHelpSecLive)),
+		row("p", m.loc.T(locale.KeyHelpPause)),
+		row("F", m.loc.T(locale.KeyHelpFollow)),
+		row("o", m.loc.T(locale.KeyHelpSort)),
+		row("d", m.loc.T(locale.KeyHelpDensity)),
+		row("t", m.loc.T(locale.KeyHelpTime)),
+		row("y / Y", m.loc.T(locale.KeyHelpCopy)),
+		row("E", m.loc.T(locale.KeyHelpExport)),
+		row(m.loc.T(locale.KeyHelpKeyMouse), m.loc.T(locale.KeyHelpMouse)),
+		row("? / q", m.loc.T(locale.KeyHelpQuit)),
+		styleMuted.Render(m.loc.T(locale.KeyHelpClose)),
 	}, "\n")
 
 	box := styleHelpModal.Render(help)
@@ -766,17 +914,17 @@ func (m *Model) renderHelpOverlay() string {
 
 func (m *Model) renderFooter() string {
 	if m.toastMsg != "" {
-		return styleToast.Width(m.width).Render(" " + m.toastMsg)
+		return styleToast.Width(m.width).MaxHeight(1).Render(" " + truncateText(m.toastMsg, maxInt(16, m.width-3)))
 	}
 	var hint string
 	if m.detailOpen {
-		hint = "1-5:tabs  j/k:scroll  F:follow  p:pause  y:copy cmd  Y:copy out  Esc:back  ?:help"
+		hint = m.loc.T(locale.KeyFooterDetail)
 	} else if m.pane == PaneOverview {
-		hint = "Enter:open agent  2:All  Tab:panes  /:search  f:filter  n/N:failures  d:density  t:time  E:export  p:pause  ?:help  q:quit"
+		hint = m.loc.T(locale.KeyFooterOverview)
 	} else {
-		hint = "Enter:detail  x:inline  /:search  f:filter  s:status  c:class  n/N:fail  y/Y:copy  E:export  p:pause  F:follow  d:density  t:time  ?:help"
+		hint = m.loc.T(locale.KeyFooterFeed)
 	}
-	return styleFooter.Width(m.width).Render(truncateText(hint, maxInt(20, m.width-2)))
+	return styleFooter.Width(m.width).MaxHeight(1).Render(truncateText(hint, maxInt(20, m.width-2)))
 }
 
 func (m *Model) renderEmptyState(height int, title, body string) string {
@@ -787,25 +935,43 @@ func (m *Model) renderEmptyState(height int, title, body string) string {
 func (m *Model) renderStatusToken(r *events.CommandRecord) string {
 	switch r.Status() {
 	case events.StatusRunning:
+		tok := fitWidth(spinnerFrames[m.spinIdx]+" "+m.loc.T(locale.KeyTokenRun), statusColWidth)
 		if r.Elapsed(m.now) >= 5*time.Second {
-			return styleStatusLg.Render(spinnerFrames[m.spinIdx] + " RUN ")
+			return styleStatusLg.Render(tok)
 		}
-		return styleStatusRn.Render(spinnerFrames[m.spinIdx] + " RUN ")
+		return styleStatusRn.Render(tok)
 	case events.StatusOK:
-		return styleStatusOK.Render("✓ OK  ")
+		return styleStatusOK.Render(fitWidth("✓ "+m.loc.T(locale.KeyTokenOK), statusColWidth))
 	case events.StatusFailed:
-		return styleStatusEr.Render(fmt.Sprintf("✗ E%-3d", r.ExitCode))
+		return styleStatusEr.Render(fitWidth("✗ "+m.loc.Tf(locale.KeyTokenFailExit, r.ExitCode), statusColWidth))
 	default:
-		return styleStatusCl.Render("○ END ")
+		return styleStatusCl.Render(fitWidth("○ "+m.loc.T(locale.KeyTokenEnd), statusColWidth))
+	}
+}
+
+func (m *Model) renderStatusTokenCompact(r *events.CommandRecord) string {
+	switch r.Status() {
+	case events.StatusRunning:
+		tok := spinnerFrames[m.spinIdx] + " " + m.loc.T(locale.KeyTokenRun)
+		if r.Elapsed(m.now) >= 5*time.Second {
+			return styleStatusLg.Render(tok)
+		}
+		return styleStatusRn.Render(tok)
+	case events.StatusOK:
+		return styleStatusOK.Render("✓ " + m.loc.T(locale.KeyTokenOK))
+	case events.StatusFailed:
+		return styleStatusEr.Render("✗ " + m.loc.Tf(locale.KeyTokenFailExit, r.ExitCode))
+	default:
+		return styleStatusCl.Render("○ " + m.loc.T(locale.KeyTokenEnd))
 	}
 }
 
 func (m *Model) renderDurationToken(r *events.CommandRecord) string {
 	d := r.Elapsed(m.now)
-	txt := fmt.Sprintf("%7s", FormatDuration(d))
+	txt := padLeftWidth(FormatDuration(d), 7)
 	if r.Status() == events.StatusRunning {
 		if m.staleDuration(r) >= m.staleThreshold {
-			return styleStaleBadge.Render("STALE " + FormatDuration(d))
+			return styleStaleBadge.Render(m.loc.Tf(locale.KeyTokenStale, FormatDuration(d)))
 		}
 		if d >= 5*time.Second {
 			return styleStatusLg.Render(txt)
@@ -843,7 +1009,7 @@ func (m *Model) formatTime(t time.Time) string {
 	if m.absoluteTime {
 		return t.Local().Format("15:04:05")
 	}
-	return FormatRelative(t, m.now)
+	return FormatRelativeLocalized(t, m.now, m.loc)
 }
 
 func (m *Model) findAgentCard(key string) *AgentSummary {
@@ -855,34 +1021,146 @@ func (m *Model) findAgentCard(key string) *AgentSummary {
 	return nil
 }
 
-func friendlyCommandTitle(r *events.CommandRecord) string {
+func (m *Model) displayCommand(r *events.CommandRecord) string {
 	if r == nil {
-		return "(no commands)"
+		return ""
+	}
+	cmd := r.StrippedCommand
+	if strings.TrimSpace(cmd) == "" {
+		cmd = r.Command
+	}
+	if strings.TrimSpace(cmd) == "" {
+		if r.Interactive {
+			return m.loc.T(locale.KeyInteractiveShellCmd)
+		}
+		return m.loc.T(locale.KeyEmptyCmd)
+	}
+	return cmd
+}
+
+func (m *Model) friendlyCommandTitle(r *events.CommandRecord) string {
+	if r == nil {
+		return m.loc.T(locale.KeyNoCommandsPlaceholder)
 	}
 	if strings.TrimSpace(r.Label) != "" {
 		return r.Label
 	}
-	return classifier.Humanize(r.DisplayCommand(), r.Class, r.Interactive)
+	rawCmd := r.StrippedCommand
+	if strings.TrimSpace(rawCmd) == "" {
+		rawCmd = r.Command
+	}
+	return m.humanizeCommand(rawCmd, r.Class, r.Interactive)
 }
 
-func renderPayloadBadges(r *events.CommandRecord) string {
+func (m *Model) humanizeCommand(command, class string, interactive bool) string {
+	s := classifier.Describe(command, class, interactive)
+	switch s.Kind {
+	case classifier.SummaryInteractiveShell:
+		return m.loc.T(locale.KeyHumanInteractiveShell)
+	case classifier.SummaryEmptyCommand:
+		return m.loc.T(locale.KeyHumanEmptyCommand)
+	case classifier.SummaryRunningCommand:
+		return m.loc.T(locale.KeyHumanRunningCommand)
+	case classifier.SummaryWritingTarget:
+		return m.loc.Tf(locale.KeyHumanWritingTarget, s.Args[0])
+	case classifier.SummaryCreatingDir:
+		return m.loc.Tf(locale.KeyHumanCreatingDir, s.Args[0])
+	case classifier.SummaryRemovingTarget:
+		return m.loc.Tf(locale.KeyHumanRemovingTarget, s.Args[0])
+	case classifier.SummaryCopyingTo:
+		return m.loc.Tf(locale.KeyHumanCopyingTo, s.Args[0])
+	case classifier.SummaryMovingTo:
+		return m.loc.Tf(locale.KeyHumanMovingTo, s.Args[0])
+	case classifier.SummaryTouchingTarget:
+		return m.loc.Tf(locale.KeyHumanTouchingTarget, s.Args[0])
+	case classifier.SummaryWritingFile:
+		return m.loc.T(locale.KeyHumanWritingFile)
+	case classifier.SummaryListingTarget:
+		return m.loc.Tf(locale.KeyHumanListingTarget, s.Args[0])
+	case classifier.SummaryListingFiles:
+		return m.loc.T(locale.KeyHumanListingFiles)
+	case classifier.SummarySearchingWith:
+		return m.loc.Tf(locale.KeyHumanSearchingWith, s.Args[0])
+	case classifier.SummaryInspectingTarget:
+		return m.loc.Tf(locale.KeyHumanInspectingTarget, s.Args[0])
+	case classifier.SummaryInspectingFile:
+		return m.loc.T(locale.KeyHumanInspectingFile)
+	case classifier.SummaryReadingTarget:
+		return m.loc.Tf(locale.KeyHumanReadingTarget, s.Args[0])
+	case classifier.SummaryReadingFiles:
+		return m.loc.T(locale.KeyHumanReadingFiles)
+	case classifier.SummaryRunningGitSub:
+		return m.loc.Tf(locale.KeyHumanRunningGitSub, s.Args[0], s.Args[1])
+	case classifier.SummaryRunningGit:
+		return m.loc.T(locale.KeyHumanRunningGit)
+	case classifier.SummaryRunningPythonFile:
+		return m.loc.Tf(locale.KeyHumanRunningPythonFile, s.Args[0])
+	case classifier.SummaryRunningPythonTests:
+		return m.loc.T(locale.KeyHumanRunningPythonTests)
+	case classifier.SummaryRunningPythonCmd:
+		return m.loc.T(locale.KeyHumanRunningPythonCmd)
+	case classifier.SummaryPackage3:
+		return m.loc.Tf(locale.KeyHumanPackage3, s.Args[0], s.Args[1], s.Args[2])
+	case classifier.SummaryPackage2:
+		return m.loc.Tf(locale.KeyHumanPackage2, s.Args[0], s.Args[1])
+	case classifier.SummaryManagingPackages:
+		return m.loc.T(locale.KeyHumanManagingPackages)
+	case classifier.SummaryProcessControl:
+		return m.loc.Tf(locale.KeyHumanProcessControl, s.Args[0], s.Args[1])
+	case classifier.SummaryCheckingProcesses:
+		return m.loc.T(locale.KeyHumanCheckingProcesses)
+	case classifier.SummaryHTTPRequest:
+		return m.loc.Tf(locale.KeyHumanHTTPRequest, s.Args[0])
+	case classifier.SummaryNetworkOp:
+		return m.loc.Tf(locale.KeyHumanNetworkOp, s.Args[0])
+	case classifier.SummaryAppleScript:
+		return m.loc.T(locale.KeyHumanAppleScript)
+	case classifier.SummaryScreenCapture:
+		return m.loc.T(locale.KeyHumanScreenCapture)
+	case classifier.SummaryOpeningTarget:
+		return m.loc.Tf(locale.KeyHumanOpeningTarget, s.Args[0])
+	case classifier.SummaryOpeningMacItem:
+		return m.loc.T(locale.KeyHumanOpeningMacItem)
+	case classifier.SummaryGUIAction:
+		return m.loc.Tf(locale.KeyHumanGUIAction, s.Args[0])
+	case classifier.SummaryTmuxSub:
+		return m.loc.Tf(locale.KeyHumanTmuxSub, s.Args[0])
+	case classifier.SummaryManagingTmux:
+		return m.loc.T(locale.KeyHumanManagingTmux)
+	case classifier.SummaryRunningScript:
+		return m.loc.Tf(locale.KeyHumanRunningScript, s.Args[0])
+	case classifier.SummaryRunningShellScript:
+		return m.loc.T(locale.KeyHumanRunningShellScript)
+	default:
+		return s.Fallback
+	}
+}
+
+func (m *Model) renderPayloadBadges(r *events.CommandRecord) string {
 	var b []string
 	if r.StdinBytes > 0 {
-		b = append(b, lipgloss.NewStyle().Foreground(colorPurple).Render("IN"))
+		b = append(b, lipgloss.NewStyle().Foreground(colorPurple).Render(m.loc.T(locale.KeyBadgeIn)))
 	}
 	if r.StdoutBytes > 0 || r.StdoutFile != "" {
-		b = append(b, lipgloss.NewStyle().Foreground(colorTeal).Render("OUT"))
+		b = append(b, lipgloss.NewStyle().Foreground(colorTeal).Render(m.loc.T(locale.KeyBadgeOut)))
 	}
 	if r.StderrBytes > 0 || r.StderrFile != "" {
-		b = append(b, lipgloss.NewStyle().Foreground(colorRed).Render("ERR"))
+		b = append(b, lipgloss.NewStyle().Foreground(colorRed).Render(m.loc.T(locale.KeyBadgeErr)))
 	}
 	if r.TTY {
-		b = append(b, lipgloss.NewStyle().Foreground(colorAmber).Render("TTY"))
+		b = append(b, lipgloss.NewStyle().Foreground(colorAmber).Render(m.loc.T(locale.KeyBadgeTTY)))
 	}
 	if len(b) == 0 {
 		return styleDim.Render("   ")
 	}
 	return strings.Join(b, " ")
+}
+
+func (m *Model) truncFlag(t bool) string {
+	if t {
+		return m.loc.T(locale.KeyDetailTruncated)
+	}
+	return ""
 }
 
 func tailLines(s string, maxLines int) string {
@@ -893,23 +1171,35 @@ func tailLines(s string, maxLines int) string {
 	return "...\n" + strings.Join(lines[len(lines)-maxLines:], "\n")
 }
 
+// wrapHard wraps text to at most width display columns per line,
+// properly accounting for double-width CJK runes.
 func wrapHard(s string, width int) string {
 	if width <= 4 {
 		return s
 	}
 	var out []string
 	for _, line := range strings.Split(s, "\n") {
-		runes := []rune(line)
-		if len(runes) <= width {
+		if runewidth.StringWidth(line) <= width {
 			out = append(out, line)
 			continue
 		}
-		for len(runes) > width {
-			out = append(out, string(runes[:width]))
-			runes = runes[width:]
+		var cur strings.Builder
+		curW := 0
+		for _, r := range line {
+			rw := runewidth.RuneWidth(r)
+			if r == '\t' {
+				rw = 4
+			}
+			if curW > 0 && curW+rw > width {
+				out = append(out, cur.String())
+				cur.Reset()
+				curW = 0
+			}
+			cur.WriteRune(r)
+			curW += rw
 		}
-		if len(runes) > 0 {
-			out = append(out, string(runes))
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
 		}
 	}
 	return strings.Join(out, "\n")
@@ -928,13 +1218,6 @@ func nonEmpty(s, fallback string) string {
 		return fallback
 	}
 	return s
-}
-
-func truncFlag(t bool) string {
-	if t {
-		return " [TRUNCATED]"
-	}
-	return ""
 }
 
 func maxInt64(a, b int64) int64 {

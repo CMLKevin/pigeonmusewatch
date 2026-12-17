@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/CMLKevin/pigeonmusewatch/internal/classifier"
+	"github.com/CMLKevin/pigeonmusewatch/internal/tui/locale"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mattn/go-runewidth"
 )
 
 // Calm Muse-inspired dark palette with high-contrast running/alert accents.
@@ -68,34 +70,40 @@ var (
 	styleCard = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(colorBorder).
-			Padding(0, 1)
+			Padding(0, 1).
+			MarginLeft(1)
 
 	styleCardSelected = lipgloss.NewStyle().
 				Border(lipgloss.RoundedBorder()).
 				BorderForeground(colorBorderHi).
 				Background(colorBgCard).
-				Padding(0, 1)
+				Padding(0, 1).
+				MarginLeft(1)
 
 	styleCardRunning = lipgloss.NewStyle().
 				Border(lipgloss.RoundedBorder()).
 				BorderForeground(colorBorderRun).
-				Padding(0, 1)
+				Padding(0, 1).
+				MarginLeft(1)
 
 	styleCardRunningSel = lipgloss.NewStyle().
 				Border(lipgloss.RoundedBorder()).
 				BorderForeground(colorCyan).
 				Background(colorBgCard).
-				Padding(0, 1)
+				Padding(0, 1).
+				MarginLeft(1)
 
 	styleRunningBanner = lipgloss.NewStyle().
 				Border(lipgloss.RoundedBorder()).
 				BorderForeground(colorBorderRun).
-				Padding(0, 1)
+				Padding(0, 1).
+				MarginLeft(1)
 
 	styleStaleBanner = lipgloss.NewStyle().
 				Border(lipgloss.RoundedBorder()).
 				BorderForeground(colorBorderWrn).
-				Padding(0, 1)
+				Padding(0, 1).
+				MarginLeft(1)
 
 	styleSectionTitle = lipgloss.NewStyle().
 				Bold(true).
@@ -104,6 +112,10 @@ var (
 	styleMuted = lipgloss.NewStyle().Foreground(colorTextMuted)
 	styleDim   = lipgloss.NewStyle().Foreground(colorTextDim)
 	styleBold  = lipgloss.NewStyle().Bold(true).Foreground(colorText)
+
+	styleColHeader = lipgloss.NewStyle().
+			Foreground(colorTextMuted).
+			Bold(true)
 
 	styleStatusOK = lipgloss.NewStyle().Foreground(colorGreen).Bold(true)
 	styleStatusEr = lipgloss.NewStyle().Foreground(colorRed).Bold(true)
@@ -135,7 +147,7 @@ var (
 	styleHelpModal = lipgloss.NewStyle().
 			Border(lipgloss.DoubleBorder()).
 			BorderForeground(colorAccent).
-			Padding(1, 2)
+			Padding(0, 2)
 
 	styleFooter = lipgloss.NewStyle().
 			Foreground(colorTextMuted).
@@ -256,10 +268,18 @@ func FormatDuration(d time.Duration) string {
 	return fmt.Sprintf("%dh%02dm", hrs, mins)
 }
 
-// FormatRelative renders calm Muse-style relative timestamps ("just now", "12s ago", "4m ago").
+// FormatRelative renders calm Muse-style relative timestamps in English.
 func FormatRelative(t, now time.Time) string {
+	return FormatRelativeLocalized(t, now, locale.Default())
+}
+
+// FormatRelativeLocalized renders relative timestamps in the active locale.
+func FormatRelativeLocalized(t, now time.Time, loc *locale.Bundle) string {
 	if t.IsZero() {
 		return "-"
+	}
+	if loc == nil {
+		loc = locale.Default()
 	}
 	d := now.Sub(t)
 	if d < 0 {
@@ -267,15 +287,15 @@ func FormatRelative(t, now time.Time) string {
 	}
 	switch {
 	case d < 2*time.Second:
-		return "just now"
+		return loc.T(locale.KeyTimeJustNow)
 	case d < time.Minute:
-		return fmt.Sprintf("%ds ago", int(d.Seconds()))
+		return loc.Tf(locale.KeyTimeSecsAgo, int(d.Seconds()))
 	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+		return loc.Tf(locale.KeyTimeMinsAgo, int(d.Minutes()))
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
+		return loc.Tf(locale.KeyTimeHoursAgo, int(d.Hours()))
 	default:
-		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+		return loc.Tf(locale.KeyTimeDaysAgo, int(d.Hours()/24))
 	}
 }
 
@@ -291,18 +311,47 @@ func FormatBytes(n int64) string {
 	}
 }
 
-func truncateText(s string, max int) string {
-	if max <= 0 {
+// truncateText truncates s so its terminal display width is at most maxWidth columns,
+// handling CJK double-width runes, newlines, and tabs cleanly.
+func truncateText(s string, maxWidth int) string {
+	if maxWidth <= 0 {
 		return ""
 	}
 	clean := strings.ReplaceAll(s, "\r", "")
 	clean = strings.ReplaceAll(clean, "\n", " ↵ ")
-	runes := []rune(clean)
-	if len(runes) <= max {
+	clean = strings.ReplaceAll(clean, "\t", " ")
+	if runewidth.StringWidth(clean) <= maxWidth {
 		return clean
 	}
-	if max <= 3 {
-		return string(runes[:max])
+	if maxWidth <= 3 {
+		return runewidth.Truncate(clean, maxWidth, "")
 	}
-	return string(runes[:max-3]) + "..."
+	return runewidth.Truncate(clean, maxWidth, "...")
+}
+
+// padRightWidth pads a plain or ANSI-styled string on the right to targetWidth display columns.
+func padRightWidth(s string, targetWidth int) string {
+	w := lipgloss.Width(s)
+	if w >= targetWidth {
+		return s
+	}
+	return s + strings.Repeat(" ", targetWidth-w)
+}
+
+// padLeftWidth pads a plain or ANSI-styled string on the left to targetWidth display columns.
+func padLeftWidth(s string, targetWidth int) string {
+	w := lipgloss.Width(s)
+	if w >= targetWidth {
+		return s
+	}
+	return strings.Repeat(" ", targetWidth-w) + s
+}
+
+// fitWidth truncates a plain string to at most targetWidth display columns and
+// pads on the right with spaces so its exact display width is targetWidth.
+func fitWidth(s string, targetWidth int) string {
+	if targetWidth <= 0 {
+		return ""
+	}
+	return padRightWidth(truncateText(s, targetWidth), targetWidth)
 }

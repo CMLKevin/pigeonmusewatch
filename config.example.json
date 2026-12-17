@@ -1,5 +1,6 @@
 {
   "log_dir": "~/pigeonmusewatch/logs",
+  "lang": "",
   "capture_stdin": true,
   "capture_output": true,
   "max_stdin_bytes": 2097152,

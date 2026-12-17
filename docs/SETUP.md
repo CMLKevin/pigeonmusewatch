@@ -124,6 +124,7 @@ Available fields in `config.json`:
 | Field | Default | Meaning |
 | :--- | :--- | :--- |
 | `log_dir` | `<install-dir>/logs` | Where `commands.jsonl`, `payloads/`, and `exports/` live (`~` supported) |
+| `lang` | `""` (auto) | TUI display language: `en`, `zh`, or `zh-CN` (case-insensitive; empty auto-detects from system locale) |
 | `capture_stdin` | `true` | Save non-empty stdin streams to `payloads/<id>.stdin` |
 | `capture_output` | `true` | Save non-empty stdout/stderr streams to `payloads/<id>.{stdout,stderr}` |
 | `max_stdin_bytes` | `2097152` (2 MB) | Cap per-command stdin capture (passthrough is never truncated) |
@@ -135,6 +136,7 @@ Environment variables (take precedence over `config.json`):
 - `PIGEONMUSEWATCH_HOME`: override default base directory
 - `PIGEONMUSEWATCH_CONFIG`: explicit path to a config JSON file
 - `PIGEONMUSEWATCH_LOG_DIR`: explicit log directory override
+- `PMW_LANG`: TUI display language (`en`, `zh`, or `zh-CN`); precedence is `--lang` > `PMW_LANG` > `config.json` `lang` > `LC_ALL`/`LC_MESSAGES`/`LANG` (any `zh*` selects Chinese) > English fallback
 
 ## 7. Troubleshooting
 
