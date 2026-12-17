@@ -4,14 +4,14 @@
 
 # AI Agent 一键安装提示词（可直接粘贴）
 
-将下方代码块复制并粘贴给你的 AI Agent（例如 Muse、Claude Code、Codex，或任何拥有你本机 Shell/SSH 权限的 Agent）。将其中的 `<REPO_URL>` 替换为本仓库地址，将 `<MY_AGENT_KEY_COMMENT>` 替换为你的 Agent 公钥在 `~/.ssh/authorized_keys` 中的备注关键字（如果不确定，也可以留空让 Agent 列出后由你确认）。
+将下方代码块复制并粘贴给你的 AI Agent（例如 Muse、Claude Code、Codex，或任何拥有你本机 Shell/SSH 权限的 Agent）。仓库地址已预先填好，你唯一需要替换的是 `<MY_AGENT_KEY_COMMENT>`：将其替换为你的 Agent 公钥在 `~/.ssh/authorized_keys` 中的备注关键字（如果不确定，也可以原样保留，Agent 会先列出公钥让你确认）。
 
 ---
 
 ```text
 请帮我在本机安装并配置 pigeonmusewatch，让我能够实时查看你通过 SSH 执行的每一条命令；安装完成后，请开始在你的 SSH 命令上使用 AGENT_CTX 标签。
 
-仓库地址：<REPO_URL>
+仓库地址：https://github.com/CMLKevin/pigeonmusewatch
 目标安装目录：~/pigeonmusewatch
 预期匹配的 Agent SSH 公钥标识（如不确定请先列出让我确认）：<MY_AGENT_KEY_COMMENT>
 

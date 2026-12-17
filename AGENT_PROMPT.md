@@ -4,14 +4,14 @@
 
 # Agent Setup Prompt (Paste-Ready)
 
-Copy the block below and paste it into your AI agent (Muse, Claude Code, Codex, or any agent with shell/SSH access to your machine). Replace `<REPO_URL>` with this repository's URL and `<MY_AGENT_KEY_COMMENT>` with the comment or fragment identifying your agent's SSH key in `~/.ssh/authorized_keys` (or leave it for the agent to list and ask you to confirm).
+Copy the block below and paste it into your AI agent (Muse, Claude Code, Codex, or any agent with shell/SSH access to your machine). The repository URL is already filled in. The only placeholder is `<MY_AGENT_KEY_COMMENT>`: replace it with the comment or fragment identifying your agent's SSH key in `~/.ssh/authorized_keys`, or leave it as is and the agent will list your keys and ask you to confirm which one is its.
 
 ---
 
 ```text
 Please install and set up pigeonmusewatch on my machine so I can watch all SSH commands you run in real time, and then start tagging your SSH commands with AGENT_CTX.
 
-Repository: <REPO_URL>
+Repository: https://github.com/CMLKevin/pigeonmusewatch
 Target install directory: ~/pigeonmusewatch
 Expected agent SSH key match (confirm with me if unsure): <MY_AGENT_KEY_COMMENT>
 
