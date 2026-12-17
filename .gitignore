@@ -1,0 +1,31 @@
+# Runtime logs, captured payloads, and exports (contain sensitive command history)
+logs/
+payloads/
+exports/
+*.jsonl
+
+# authorized_keys backups
+backups/
+*.bak
+
+# Local machine configuration (copy from config.example.json)
+config.json
+
+# Built binaries
+bin/
+pigeonmusewatch
+pigeonmusewatch-wrap
+
+# Test / coverage artifacts
+*.test
+*.out
+coverage.txt
+
+# OS and editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
