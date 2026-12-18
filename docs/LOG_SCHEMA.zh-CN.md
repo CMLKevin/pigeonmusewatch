@@ -1,5 +1,5 @@
 <p align="right">
-  <a href="LOG_SCHEMA.md">English</a> | <strong>简体中文</strong> | <a href="../README.zh-CN.md">README</a>
+  <a href="LOG_SCHEMA.md">English</a> | <strong>简体中文</strong> | <a href="../README.md#简体中文">README</a>
 </p>
 
 # 日志结构与打标规范

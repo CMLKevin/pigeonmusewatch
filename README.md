@@ -1,183 +1,132 @@
-<p align="right">
-  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
-</p>
-
 # pigeonmusewatch
 
 [![Go](https://img.shields.io/badge/Go-1.22+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
-[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-lightgrey)](#quick-install)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-lightgrey)](#60-second-setup)
+[![UI](https://img.shields.io/badge/TUI-English%20%7C%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-7AA2F7)](#bilingual-tui)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**An OpenSSH forced-command wrapper and live terminal UI to watch every SSH command your AI agent runs on your machine.**
+<p align="center">
+  <strong><a href="#english">English</a></strong> &nbsp;·&nbsp; <strong><a href="#简体中文">简体中文</a></strong> &nbsp;·&nbsp; <a href="docs/SETUP.md">Setup Guide</a> &nbsp;·&nbsp; <a href="docs/SETUP.zh-CN.md">安装指南</a> &nbsp;·&nbsp; <a href="AGENT_PROMPT.md">Agent Prompt</a> / <a href="AGENT_PROMPT.zh-CN.md">中文提示词</a>
+</p>
 
-When you give a remote AI agent (such as Muse, a cloud coding agent, or a multi-agent orchestrator on a VM) SSH access to your Mac or Linux workstation, commands happen silently in the background. `pigeonmusewatch` sits transparently at the SSH boundary, records every command and stream locally, and gives you a calm, real-time TUI to see what is running right now, what just failed, and every byte sent or returned.
+**Real-time terminal mission control for every SSH command your AI agents run on your machine.**  
+**专为 AI Agent 打造的实时 SSH 监控终端（TUI），让你一眼看清本机正在执行的每一条远程命令。**
+
+![pigeonmusewatch Overview showing 9 concurrent agent threads over one SSH key](docs/assets/demo-overview-en.png)
 
 ---
 
-## Who This Is For
+## English
 
-- You run an AI agent on another host or VM that connects to your Mac or Linux machine over SSH.
-- You run multiple subagents or sessions over a single SSH key and want to tell them apart at a glance.
-- You want full local auditability (including piped stdin file writes and live stdout/stderr) without slowing down or breaking your agent's workflow.
+### Why pigeonmusewatch?
 
-## Features
+When you grant a remote AI agent (such as **Muse**, a cloud coding agent, or a multi-agent VM orchestrator) SSH access to your Mac or Linux workstation, commands happen silently in the background. You cannot tell which thread is running, whether a command is hung, or what bytes were written to disk.
 
-- **Zero-trust visibility at the SSH boundary**: wraps a specific key in `~/.ssh/authorized_keys` via OpenSSH `command="..."`. No changes needed on the remote agent to start logging.
-- **Calm Overview + Full-Truth TUI**:
-  - **Overview (`1`)**: live agent cards grouped by `agent/session` (or fallback workstream for untagged traffic), with 1-hour activity sparklines, failure counts, and plain-language summaries.
-  - **All Feed (`2`)**: global live stream with a pinned **Running Now** banner and hung/stale command alerts (default threshold: `15s` without output).
-  - **Per-Agent Timeline (`3`-`9`)**: step-by-step vertical timeline for a single agent session, with inline preview (`x`).
-  - **Full-Truth Inspector (`Enter`)**: complete, untruncated command text, live-tailing stdout/stderr, stdin payload viewer (with automatic hex dump for binary data), millisecond timing, and raw JSONL start/end records.
-- **Cooperative Agent Tagging (`AGENT_CTX`)**: agents can prefix commands with `AGENT_CTX="agent=...;session=...;label=..."` so concurrent workers split cleanly into separate cards and tabs.
-- **Automatic Command Classification**: labels commands into 11 color-coded classes (`file-write`, `file-read`, `python`, `shell-script`, `git`, `network`, `process-control`, `package`, `gui`, `tmux`, `other`).
-- **Power-User Search & Export**: filter by `agent:`, `session:`, `stream:`, `class:`, `status:`, regex (`/pattern/`), or free text across both commands and captured output; copy to clipboard (`y`/`Y`) or export any view to Markdown + JSONL (`E`).
-- **Safe by Default**: isolated end-to-end SSH test battery, backup-first install script, and one-line rollback.
+`pigeonmusewatch` sits transparently at the OpenSSH `authorized_keys` boundary and turns silent SSH traffic into a calm, real-time dashboard:
 
-## How It Works
+- **Built for multi-agent workflows like Muse**: When an orchestrator spawns parallel workers (`muse-main/workspace`, `coder/pr-42`, `ops/deploy`, `researcher/benchmarks`) over a single SSH key, `AGENT_CTX` automatically splits every thread into its own live card, 1-hour sparkline, and step timeline. Untagged commands still group cleanly by workflow (`untagged/git`, `untagged/python`) with zero agent changes.
+- **Instant hung & failure detection**: A pinned **Running Now** banner tracks elapsed timers, live output bytes, and `STALE` silence alerts (default `15s` without output). Press `n` / `N` to jump straight to failures.
+- **Full-truth local auditability**: Every command, piped stdin payload (e.g. `cat > file`), stdout, stderr, exit code, and raw JSONL event is recorded locally in `logs/` (`0700` / `0600`) with zero telemetry or daemon.
+- **Safe and effortless by default**: Scoped to one SSH key line, byte-identical passthrough (binary, Unicode, signals, exact exit codes), fail-open logging that never blocks SSH, and an isolated 12-case end-to-end SSH test battery before touching `~/.ssh/authorized_keys`.
 
-```text
-  Remote AI Agent (VM / Cloud)
-       │
-       │  ssh you@your-machine 'AGENT_CTX="agent=coder;session=s1;label=run tests" go test ./...'
-       ▼
-  OpenSSH Server (sshd)
-       │  matches your agent's key in ~/.ssh/authorized_keys:
-       │  command="/Users/you/pigeonmusewatch/bin/pigeonmusewatch-wrap" ssh-ed25519 ...
-       ▼
-  pigeonmusewatch-wrap (Go binary)
-       ├──► Runs your real login shell with byte-identical stdin / stdout / stderr / exit code
-       └──► Appends fail-open start/end JSONL + capped stream captures to local logs/ (0700)
-                                                                             │
-                                                                             ▼
-                                                                pigeonmusewatch (Live TUI)
-```
+### Demo Tour
 
-For interactive sessions (`ssh you@your-machine` with no remote command), the wrapper logs an `interactive: true` start event and hands off directly to your login shell via `execve`.
+#### 1. Multi-Thread Overview (`1`)
+Shown in the hero screenshot above: 9 concurrent agent sessions sharing one SSH key, with live streaming output (`muse-main/workspace`), an amber `STALE 22.2s no output` hung-command alert (`ops/deploy`), red failure badges (`coder/pr-42`), 1-hour activity sparklines, and automatic `untagged/git` grouping.
 
-## Safety Model
+#### 2. Per-Agent Timeline + Inline Preview (`3`-`9`, `x`)
+Press `Enter` on any card (or `3`-`9`) to drill into that thread's chronological steps with automatic command classification (`[git]`, `[python]`, `[file-write]`, `[shell-script]`, `[network]`) and `IN` / `OUT` / `ERR` badges. Press `x` to expand live output right inline.
 
-`pigeonmusewatch` is built around one rule: **logging must never break your SSH access or corrupt agent I/O.**
+![Per-Agent Timeline with inline live test output preview](docs/assets/demo-timeline-en.png)
 
-- **Byte-identical passthrough**: stdin, stdout, stderr, binary data, Unicode, signals (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGQUIT`, `SIGWINCH`), and exact exit codes (`128 + signal` when signaled) pass through untouched.
-- **Fail-open logging**: if `config.json` is malformed, disk is full, or `logs/` is unwritable, the wrapper silently skips logging and runs your command normally.
-- **Local-only storage**: no telemetry, no outbound network calls, no daemon. Logs stay on your machine under `logs/` (`0700`), with `commands.jsonl` and `payloads/*` created mode `0600`.
-- **Bounded stream capture**: defaults cap captured payloads at **2 MB** for stdin and **1 MB** each for stdout and stderr. Streams larger than the cap still pass through 100% intact, while the local capture file receives a clear truncation marker.
-- **Scoped to one SSH key**: only the specific key line you choose in `~/.ssh/authorized_keys` is wrapped. Your own human SSH keys remain untouched.
+#### 3. Global Live Feed (`2`)
+See every command across every agent in one column-aligned stream, with the pinned **Running Now** banner keeping active and stale commands visible at the top.
 
-## TUI Preview
+![Global Live Feed with Running Now banner and aligned columns](docs/assets/demo-feed-en.png)
 
-```text
- pigeonmusewatch  1:Overview  2:All  3:● coder/main  4:worker/tests  5:untagged/git     ● LIVE
- 1h: 24  Today: 61  Total: 148 │ Failures: 1 (1.6%) │ ⠋ Running: 1 (longest 4.2s) │ Activity(1h): ▁▂▃▅█▄▂▃
+#### 4. Full-Truth Inspector (`Enter`)
+Press `Enter` on any command for the untruncated command text, stdin payload (with automatic hex dump for binary data), live-tailing stdout and stderr, millisecond timing, and raw JSONL start/end events. Copy with `y` / `Y` or export any view to Markdown + JSONL with `E`.
 
- Agents & Sessions (3)   Enter: open timeline · 2: All feed · n: jump to failures · d: density
- ╭────────────────────────────────────────────────────────────────────────────────────────────╮
- │ ⠋ run Go unit tests  coder/main                                  ▁▂▃▅█▄▂▃  18 cmds  2s ago │
- │   RUNNING 4.2s  [other]  Running command · go test -v ./...                                │
- │   live output: 1.4KB (last byte just now)                                                  │
- ╰────────────────────────────────────────────────────────────────────────────────────────────╯
- ╭────────────────────────────────────────────────────────────────────────────────────────────╮
- │ ✗ build release artifact  worker/tests                   1 fail  ▁▁▂▁▃▁▁▁   9 cmds  3m ago │
- │   failed (exit 2)  [python]  Running Python build.py · python3 build.py                    │
- ╰────────────────────────────────────────────────────────────────────────────────────────────╯
- ╭────────────────────────────────────────────────────────────────────────────────────────────╮
- │ ✓ Running git status  untagged/git                               ▁▁▁▂▁▁▁▁   6 cmds 12m ago │
- │   idle  [git]  git status -sb                                                              │
- ╰────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter:open agent  2:All  Tab:panes  /:search  f:filter  n/N:failures  d:density  t:time  ?:help
-```
+![Full-Truth Detail Inspector showing command, stdin, stdout, and stderr](docs/assets/demo-detail-en.png)
 
-## Quick Install
+### 60-Second Setup
 
-**Prerequisites**: Go (`go` in `PATH`), OpenSSH (`sshd`), and `python3` (used by the install/test scripts).
+**Prerequisites**: Go, OpenSSH (`sshd`), and `python3`.
 
 ```sh
-# 1. Clone into ~/pigeonmusewatch (or any directory you prefer)
+# 1. Clone and build binaries (does NOT modify ~/.ssh/authorized_keys)
 git clone https://github.com/CMLKevin/pigeonmusewatch.git ~/pigeonmusewatch
 cd ~/pigeonmusewatch
-
-# 2. Build binaries and symlink ~/.local/bin/pigeonmusewatch
-#    (Does NOT modify ~/.ssh/authorized_keys)
 ./scripts/install.sh
 
-# 3. Run the isolated 12-case SSH test battery
-#    (Uses a throwaway sshd on localhost; never touches ~/.ssh/authorized_keys)
+# 2. Verify with the isolated 12-case SSH test battery (uses a throwaway localhost sshd)
 ./scripts/test_battery.sh
 
-# 4. Find the key line used by your AI agent
+# 3. Preview and wrap ONLY your AI agent's dedicated SSH key
 ./scripts/install.sh --list-keys
-
-# 5. Preview, then enable the SSH wrapper for that key only
 ./scripts/install.sh --enable-ssh --key-match "my-agent-key" --dry-run
 ./scripts/install.sh --enable-ssh --key-match "my-agent-key"
-```
 
-> **Tip**: Keep a second terminal open when modifying `~/.ssh/authorized_keys`, and use a dedicated SSH key for your AI agent separate from your personal key. See the full [Setup Guide](docs/SETUP.md) for details.
-
-Want your AI agent to set this up for you and start tagging its commands automatically? Paste [AGENT_PROMPT.md](AGENT_PROMPT.md) into your agent chat.
-
-## Basic Usage
-
-### Launching the TUI
-
-```sh
+# 4. Launch the live TUI
 pigeonmusewatch
 ```
 
-Optional CLI flags:
+> **Want your AI agent to set this up for you?** Paste [AGENT_PROMPT.md](AGENT_PROMPT.md) into Muse or your coding agent. It installs `pigeonmusewatch`, runs the isolated test battery, and starts tagging commands automatically.
+>
+> **Instant rollback**: Run `~/pigeonmusewatch/scripts/uninstall.sh`, or restore the automatic pre-install backup in `backups/`.
+
+### Cooperative Thread Tagging (`AGENT_CTX`)
+
+Zero changes are required on your agent to start logging (`untagged/<stream>` works automatically). To split concurrent threads into dedicated cards and tabs over one SSH key, prefix commands with `AGENT_CTX`:
 
 ```sh
-pigeonmusewatch --log-dir ~/pigeonmusewatch/logs --stale-after 15s
-pigeonmusewatch --lang zh
-pigeonmusewatch --version
-```
-
-- `--log-dir`: directory containing `commands.jsonl` and `payloads/` (defaults to `config.json`, or `<install-dir>/logs`).
-- `--stale-after`: silence duration before a running command shows a `STALE` warning badge (default `15s`).
-- `--lang`: UI language (`en`, `zh`, or `zh-CN`, case-insensitive). Resolution order: `--lang` > `PMW_LANG` > `lang` in `config.json` > system locale (`LC_ALL`/`LC_MESSAGES`/`LANG`; any `zh*` selects Simplified Chinese) > English fallback. Invalid values fall back cleanly through the chain.
-
-### Cooperative Agent Tagging (`AGENT_CTX`)
-
-When multiple agents or subagents share one SSH key, prefix commands with `AGENT_CTX` so each session gets its own card and timeline:
-
-```sh
-# Inline assignment (single command)
-AGENT_CTX="agent=coder;session=pr-42;label=check git status" git status -sb
+# Inline (single command)
+AGENT_CTX="agent=muse-main;session=workspace;label=run unit tests" go test -v ./...
 
 # Export form (compound commands and subshells)
-export AGENT_CTX="agent=worker-1;session=run-7;label=build and test"; cd ~/project && go test ./...
+export AGENT_CTX="agent=coder;session=pr-42;label=build release"; cd ~/app && python3 build.py
 ```
 
-- Format: semicolon-separated `key=value` pairs with `agent` (required), `session` (optional), and `label` (optional short human description).
-- Values may be double-quoted, single-quoted, or unquoted (if no spaces).
-- Any uppercase `<NAME>_CTX=` variable carrying a valid `agent=...` payload is also accepted (for custom agent naming or legacy setups).
-- Missing or malformed tags fail open: the command runs normally and is logged as `untagged/<stream>`.
+Any uppercase `<NAME>_CTX=` variable containing a valid `agent=...` payload is also accepted. Malformed tags fail open and run normally.
 
-### Key Bindings
+### Bilingual TUI
 
+`pigeonmusewatch` speaks both English and Simplified Chinese natively (including CJK display-width column alignment and localized `--help`).
+
+```sh
+pigeonmusewatch --lang zh      # Simplified Chinese
+pigeonmusewatch --lang en      # English
+```
+
+**Language precedence**: `--lang` > `PMW_LANG` env var > `lang` in `config.json` > system locale (`LC_ALL`/`LC_MESSAGES`/`LANG`; any `zh*` selects Simplified Chinese) > English fallback. Accepted values: `en`, `zh`, `zh-CN` (case-insensitive).
+
+<details>
+<summary><strong>Key Bindings, CLI Flags &amp; Configuration</strong></summary>
+
+#### CLI Flags
+- `--log-dir`: directory containing `commands.jsonl` and `payloads/` (defaults to `config.json`, or `<install-dir>/logs`)
+- `--stale-after`: silence threshold before a running command shows a `STALE` alert (default `15s`)
+- `--lang`: UI language (`en`, `zh`, or `zh-CN`)
+- `--version`: print version and exit
+
+#### Key Bindings
 | Key / Input | Action |
 | :--- | :--- |
-| `1` / `2` / `3`-`9` | Switch to Overview, All feed, or an Agent pane |
+| `1` / `2` / `3`-`9` | Switch to Overview, All Feed, or an Agent Timeline |
 | `Tab` / `Shift+Tab` | Cycle panes (or sub-tabs inside Detail View) |
 | `j` / `k` or `↑` / `↓` | Move selection / scroll viewport |
-| `g` / `G` | Jump to top / bottom |
 | `Enter` | Open Agent Timeline (from Overview) or Full-Truth Detail View |
-| `x` / `→` | Toggle inline preview in Timeline or All feed |
-| `Esc` / `Backspace` | Close Detail View, clear filter, or return to Overview |
-| `/` or `f` | Open search/filter bar (`agent:`, `session:`, `stream:`, `class:`, `status:`, `/regex/`, or text) |
+| `x` / `→` | Toggle inline preview in Timeline or All Feed |
+| `/` or `f` | Search/filter (`agent:`, `session:`, `stream:`, `class:`, `status:`, `/regex/`, or text across commands & output) |
 | `s` / `c` | Quick-cycle status filter / command class filter |
 | `n` / `N` | Jump to next / previous failed command (or failed agent) |
-| `p` | Pause / resume live tailing |
-| `F` | Toggle Follow mode |
+| `p` / `F` | Pause live tailing / toggle Follow mode |
 | `o` / `d` / `t` | Toggle sort order / density (comfortable vs compact) / timestamps (relative vs absolute) |
-| `y` / `Y` | Copy selected command / captured output to clipboard |
-| `E` | Export current view to Markdown + JSONL in `logs/exports/` |
-| `?` / `q` | Help overlay / Quit |
-| Mouse | Scroll wheel, click header tabs, double-click card or row to open |
+| `y` / `Y` / `E` | Copy command / copy output / export view to Markdown + JSONL in `logs/exports/` |
+| `Esc` / `?` / `q` | Back or clear filter / Help overlay / Quit |
 
-## Configuration
-
-`pigeonmusewatch` works with zero configuration. To customize capture behavior or size limits, copy `config.example.json` to `config.json`:
+#### Configuration (`config.json`)
+Copy `config.example.json` to `config.json` to customize (zero config needed by default):
 
 ```json
 {
@@ -191,34 +140,142 @@ export AGENT_CTX="agent=worker-1;session=run-7;label=build and test"; cd ~/proje
 }
 ```
 
-Environment overrides: `PIGEONMUSEWATCH_HOME`, `PIGEONMUSEWATCH_CONFIG`, `PIGEONMUSEWATCH_LOG_DIR`, and `PMW_LANG` (`en`, `zh`, or `zh-CN`).
+Environment overrides: `PIGEONMUSEWATCH_HOME`, `PIGEONMUSEWATCH_CONFIG`, `PIGEONMUSEWATCH_LOG_DIR`, `PMW_LANG`.
 
-## Uninstall & Rollback
+</details>
 
-Cleanly remove the SSH hook and `~/.local/bin/pigeonmusewatch` symlink (keeps `logs/` and `backups/` unless you pass `--purge-logs`):
+**More documentation**: [Setup & Troubleshooting](docs/SETUP.md) · [Log Schema & Tagging](docs/LOG_SCHEMA.md) · [AI Agent Setup Prompt](AGENT_PROMPT.md) · [MIT License](LICENSE)
+
+---
+
+## 简体中文
+
+![pigeonmusewatch 简体中文总览界面：单把 SSH 密钥实时分流展示 9 个并发 Agent 会话](docs/assets/demo-overview-zh.png)
+
+### 为什么使用 pigeonmusewatch？
+
+当你把 Mac 或 Linux 工作站的 SSH 权限交给远程 AI Agent（例如 **Muse**、云端编程 Agent，或虚拟机里的多 Agent 编排器）时，命令都在后台静默执行。你很难一眼知道此刻哪个线程在跑、有没有卡死、或者往磁盘写了什么文件。
+
+`pigeonmusewatch` 透明驻留在 OpenSSH `authorized_keys` 入口处，把黑盒 SSH 流量变成清爽的实时控制台：
+
+- **天然契合 Muse 等多 Agent 工作流**：当编排器共用一把 SSH 密钥同时拉起多个子线程（`muse-main/workspace`、`coder/pr-42`、`ops/deploy`、`researcher/benchmarks`）时，通过 `AGENT_CTX` 自动拆分为独立卡片、近 1 小时活跃折线图与专属时间线；未打标的流量也会零配置归入 `untagged/git` 等工作流分组。
+- **卡死与失败一眼可见**：顶部常驻**正在运行**横幅，实时计时并追踪最新输出字节；命令长时间无输出自动亮起 `静默` 告警（默认 `15s`），按 `n` / `N` 一键跳转失败命令。
+- **完整本地审计真相**：每条命令、管道写入的 stdin 载荷（如 `cat > file`）、实时 stdout/stderr、精确退出码与原始 JSONL 事件全部纯本地保存在 `logs/`（权限 `0700` / `0600`），零遥测、无需后台常驻进程。
+- **开箱即安全、极简接入**：仅包装你指定的那一把 Agent 公钥，字节级无损透传（二进制、Unicode、信号与退出码原样透传），故障开放（fail-open）永不阻断 SSH；接入前自带 12 项隔离 SSH 端到端测试套件与备份优先回滚机制。
+
+### 实机界面演示
+
+#### 1. 多线程总览看板（`1`）
+如上方简体中文主图所示：同一把 SSH 密钥下同时监控 9 个 Agent 会话，实时展示正在流式输出的测试任务（`muse-main/workspace`）、琥珀色 `静默 22.2s 无输出` 卡死告警（`ops/deploy`）、红色失败计数（`coder/pr-42`）、1 小时活跃折线图，以及零配置自动分组（`untagged/git`）。
+
+#### 2. 单 Agent 时间线 + 行内预览（`3`-`9`，`x`）
+在任意卡片按 `Enter`（或直接按 `3`-`9`）进入该线程的纵向步骤时间线，自动标注命令类别（`[git]`、`[python]`、`[file-write]`、`[shell-script]`、`[network]`）与 `入`/`出`/`错` 流徽章；按 `x` 原地展开实时输出预览。
+
+![单 Agent 时间线与行内实时输出预览](docs/assets/demo-timeline-zh.png)
+
+#### 3. 全局实时流（`2`）
+将所有 Agent 的命令汇总在同一张列对齐的实时流中，顶部**正在运行**横幅始终置顶高亮活跃任务与静默告警。
+
+![全局实时流与正在运行横幅](docs/assets/demo-feed-zh.png)
+
+#### 4. 完整详情检视器（`Enter`）
+按 `Enter` 打开永不截断的完整命令、标准输入载荷（二进制自动转十六进制预览）、实时追尾的标准输出与标准错误、毫秒级耗时，以及原始 JSONL 日志事件。按 `y`/`Y` 一键复制，按 `E` 导出当前视图为 Markdown + JSONL。
+
+![完整详情检视器：完整命令、标准输入、标准输出与标准错误](docs/assets/demo-detail-zh.png)
+
+### 60 秒安全安装
+
+**前置要求**：已安装 Go、OpenSSH（`sshd`）与 `python3`。
 
 ```sh
-~/pigeonmusewatch/scripts/uninstall.sh
+# 1. 克隆仓库并编译（绝不修改 ~/.ssh/authorized_keys）
+git clone https://github.com/CMLKevin/pigeonmusewatch.git ~/pigeonmusewatch
+cd ~/pigeonmusewatch
+./scripts/install.sh
+
+# 2. 运行隔离的 12 项端到端 SSH 测试套件（本地临时 sshd，不触碰真实密钥配置）
+./scripts/test_battery.sh
+
+# 3. 预览并仅对 AI Agent 专用公钥启用包装器
+./scripts/install.sh --list-keys
+./scripts/install.sh --enable-ssh --key-match "my-agent-key" --dry-run
+./scripts/install.sh --enable-ssh --key-match "my-agent-key"
+
+# 4. 启动实时 TUI（自动跟随系统中文环境，或用 --lang zh 指定）
+pigeonmusewatch
 ```
 
-**Emergency one-line rollback** (no scripts required):
+> **想让 AI Agent 自己装好并自动打标？** 直接把 [AGENT_PROMPT.zh-CN.md](AGENT_PROMPT.zh-CN.md) 粘贴给 Muse 或你的编程 Agent 即可。
+>
+> **一键回滚**：运行 `~/pigeonmusewatch/scripts/uninstall.sh`，或直接恢复 `backups/` 中的自动备份。
+
+### 多线协作打标（`AGENT_CTX`）
+
+Agent 无需任何改动即可立即开始记录（自动归入 `untagged/<stream>`）。若希望多个并发任务在 TUI 中分流到各自的卡片与标签页，只需在命令前加上 `AGENT_CTX`：
 
 ```sh
-sed -i.rollback 's|^command="[^"]*pigeonmusewatch-wrap" ||' ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+# 行内形式（单条命令）
+AGENT_CTX="agent=muse-main;session=workspace;label=运行单元测试" go test -v ./...
+
+# export 形式（复合命令与子 Shell）
+export AGENT_CTX="agent=coder;session=pr-42;label=构建发布包"; cd ~/app && python3 build.py
 ```
 
-Or restore any timestamped backup from `backups/`:
+同样兼容任意大写的 `<名称>_CTX=` 前缀（包含合法 `agent=...` 即可）；标签格式异常时自动 fail-open，不影响命令执行。
+
+### 原生双语 TUI
+
+界面原生支持简体中文与英文（完整适配 CJK 字符显示宽度对齐与双语 `--help`）：
 
 ```sh
-cp -p ~/pigeonmusewatch/backups/authorized_keys.pre-install.*.bak ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+pigeonmusewatch --lang zh      # 简体中文
+pigeonmusewatch --lang en      # English
 ```
 
-## Documentation
+**语言优先级**：`--lang` > `PMW_LANG` 环境变量 > `config.json` 中的 `lang` 字段 > 系统区域设置（`LC_ALL`/`LC_MESSAGES`/`LANG`，任意 `zh*` 均自动选择简体中文）> 英文回退。支持值：`en`、`zh`、`zh-CN`（大小写不敏感）。
 
-- [Setup & Troubleshooting Guide](docs/SETUP.md) ([中文](docs/SETUP.zh-CN.md))
-- [Log Schema & Tagging Reference](docs/LOG_SCHEMA.md) ([中文](docs/LOG_SCHEMA.zh-CN.md))
-- [Paste-Ready AI Agent Setup Prompt](AGENT_PROMPT.md) ([中文](AGENT_PROMPT.zh-CN.md))
+<details>
+<summary><strong>常用参数、快捷键与配置文件说明</strong></summary>
 
-## License
+#### 命令行参数
+- `--log-dir`：存放 `commands.jsonl` 与 `payloads/` 的目录（默认读取 `config.json`，否则为 `<安装目录>/logs`）
+- `--stale-after`：运行中命令连续无输出达到此时长后触发静默告警（默认 `15s`）
+- `--lang`：指定界面语言（`en`、`zh` 或 `zh-CN`）
+- `--version`：打印版本号并退出
 
-[MIT](LICENSE)
+#### 快捷键速查
+| 按键 / 操作 | 功能 |
+| :--- | :--- |
+| `1` / `2` / `3`-`9` | 切换到总览、全局流或指定 Agent 时间线 |
+| `Tab` / `Shift+Tab` | 循环切换面板（详情页内循环切换子标签页） |
+| `j` / `k` 或 `↑` / `↓` | 上下移动选中项 / 滚动视图 |
+| `Enter` | 从总览进入单 Agent 时间线，或打开完整详情检视器 |
+| `x` / `→` | 在时间线或全局流中展开/折叠行内预览 |
+| `/` 或 `f` | 搜索过滤（支持 `agent:`、`session:`、`stream:`、`class:`、`status:`、`/正则/` 或同时搜索命令与输出） |
+| `s` / `c` | 快速轮换状态过滤 / 命令类别过滤 |
+| `n` / `N` | 跳到下一条 / 上一条失败命令（或有失败记录的 Agent） |
+| `p` / `F` | 暂停实时追尾 / 开关自动跟随模式 |
+| `o` / `d` / `t` | 切换排序方式 / 显示密度（舒适或紧凑）/ 时间格式（相对或绝对） |
+| `y` / `Y` / `E` | 复制命令 / 复制输出 / 导出为 Markdown + JSONL 至 `logs/exports/` |
+| `Esc` / `?` / `q` | 返回或清除过滤 / 快捷键帮助 / 退出 |
+
+#### 配置文件（`config.json`）
+开箱即用无需配置；如需自定义，可复制 `config.example.json` 为 `config.json`：
+
+```json
+{
+  "log_dir": "~/pigeonmusewatch/logs",
+  "lang": "",
+  "capture_stdin": true,
+  "capture_output": true,
+  "max_stdin_bytes": 2097152,
+  "max_stdout_bytes": 1048576,
+  "max_stderr_bytes": 1048576
+}
+```
+
+环境变量覆盖：`PIGEONMUSEWATCH_HOME`、`PIGEONMUSEWATCH_CONFIG`、`PIGEONMUSEWATCH_LOG_DIR`、`PMW_LANG`。
+
+</details>
+
+**更多文档**：[安装与排错指南](docs/SETUP.zh-CN.md) · [日志结构与打标规范](docs/LOG_SCHEMA.zh-CN.md) · [AI Agent 安装提示词](AGENT_PROMPT.zh-CN.md) · [MIT 协议](LICENSE)

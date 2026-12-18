@@ -1,5 +1,5 @@
 <p align="right">
-  <a href="SETUP.md">English</a> | <strong>简体中文</strong> | <a href="../README.zh-CN.md">README</a>
+  <a href="SETUP.md">English</a> | <strong>简体中文</strong> | <a href="../README.md#简体中文">README</a>
 </p>
 
 # 安装与排错指南
