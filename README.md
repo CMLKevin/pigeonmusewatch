@@ -279,3 +279,5 @@ pigeonmusewatch --lang en      # English
 </details>
 
 **更多文档**：[安装与排错指南](docs/SETUP.zh-CN.md) · [日志结构与打标规范](docs/LOG_SCHEMA.zh-CN.md) · [AI Agent 安装提示词](AGENT_PROMPT.zh-CN.md) · [MIT 协议](LICENSE)
+
+Community / 社区： [LINUX DO](https://linux.do)
